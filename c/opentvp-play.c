@@ -1,7 +1,7 @@
 /*
  * opentvp-play — minimal player for TVPaint 11 files (.tvpp), without TVPaint.
  *
- *   opentvp-play [file.tvpp file2.tvpp ...] [--clip N [--frames A-B]] [--canvas] [--scale S] [--blur-samples N] [--threads N]
+ *   opentvp-play [file.tvpp video.mov ...] [--clip N [--frames A-B]] [--canvas] [--scale S] [--blur-samples N] [--threads N]
  *
  * Plays every clip of every file in order (or only --clip N of a single file), rendered through
  * the camera with the same renderer as `opentvp render`. Frames are rendered in a background
@@ -13,7 +13,8 @@
  * (half or full) is chosen in the bar and remembered. The keyframes (drawing changes) of each clip
  * are found when the file is opened: Shift shows them on the timeline, snaps the playhead to them
  * while dragging, and Shift+Left / Right jumps between them. F1 shows the keyboard shortcuts,
- * Ctrl+I the file information.
+ * Ctrl+I the file information. Any other file is played as a video, read by an external ffmpeg
+ * (load_video).
  *
  * Window layer: Win32 (GDI, OLE drag and drop) on Windows; X11 (XDND) on Linux, with libX11
  * loaded at run time (dlopen), so the binary has no build-time X11 dependency. macOS is not
@@ -25,6 +26,11 @@
 #include "opentvp.c"
 #include "third_party/spleen/spleen.h"
 #include <stdarg.h>
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#endif
 
 #ifdef __APPLE__
 #error "opentvp-play has no macOS window layer yet"
@@ -679,12 +685,17 @@ static void thread_start(void *(*fn)(void *)) { pthread_t t; pthread_create(&t, 
 
 /* ------------------------------------------------------------------ files and their clips, played one after the other */
 
-/* an open .tvpp file */
+/* an open .tvpp file, or a video (vid: its frames come from ffmpeg, see load_video) */
+struct Video;
 typedef struct {
     Project P;
     char *path;
     const char *base;         /* file name without the folder */
+    struct Video *vid;
 } File;
+static void video_frame(struct Video *v, int i, int w, int h, uint32_t *fr);
+static void video_end(struct Video *v);
+static void video_free(struct Video *v);
 
 /* a playable clip; hidden clips take part only while they are shown (H) */
 typedef struct {
@@ -841,7 +852,10 @@ THREAD_FN(loader) {
         int i = g_stop ? -1 : next_to_load();
         Section *s = i < 0 ? NULL : sec(section_of(i));
         int local = s ? i - s->start : 0;
-        if (!s) { g_loader_running = 0; g_load_time = now() - g_load_start; }
+        if (!s) {
+            g_loader_running = 0; g_load_time = now() - g_load_start;
+            for (int f = 0; f < NFILES; f++) if (FILES[f]->vid) video_end(FILES[f]->vid);   /* their decoders are not needed any more */
+        }
         unlock();
         if (!s) break;
         size_t npx = (size_t)s->w * s->h;
@@ -849,9 +863,16 @@ THREAD_FN(loader) {
             cap = npx;
             acc = xrealloc(acc, sizeof(float) * 4 * cap); cover = xrealloc(cover, sizeof(float) * cap); rgb = xrealloc(rgb, cap * 3);
         }
-        render_frame(&s->R, s->f0 + local, acc, cover);
-        compose_pixels(acc, cover, s->w, s->h, 0, s->bg, rgb);
         uint32_t *fr = malloc(sizeof(uint32_t) * npx);
+        if (fr && s->F->vid) {
+            video_frame(s->F->vid, local, s->w, s->h, fr);
+            lock(); s->frames[local] = fr; s->nloaded++; unlock();
+            continue;
+        }
+        if (fr) {
+            render_frame(&s->R, s->f0 + local, acc, cover);
+            compose_pixels(acc, cover, s->w, s->h, 0, s->bg, rgb);
+        }
         if (!fr) {
             lock(); g_oom = 1; g_loader_running = 0; int n = loaded_total(); unlock();
             fprintf(stderr, "  ⚠ out of memory after %d frame(s): playing those only (try half resolution)\n", n);
@@ -1090,6 +1111,7 @@ static void free_file(File *F) {
         free(C->layers); free(C->pts); free(C->name);
     }
     free(P->clips); free(P->author); free(P->modified);
+    if (F->vid) video_free(F->vid);
     free(F->path);
     free(F);
 }
@@ -1138,8 +1160,272 @@ static void section_sound(Section *s) {
     free(d);
 }
 
+/* ------------------------------------------------------------------ video files, through ffmpeg
+ * A file that is not a .tvpp is played as a video when ffmpeg is found (--ffmpeg, the PATH, next to
+ * the player): one clip, at the video's own frame rate. ffmpeg is probed once (size, frame rate,
+ * frame count, sound), then decodes the frames on a pipe, already scaled to the preview size, as
+ * the loader asks for them: one decoder runs from the frame asked for and is restarted (with a
+ * seek) when the loader jumps elsewhere. The video's sound is its clip's sound track. */
+
+typedef struct {
+#ifdef _WIN32
+    HANDLE proc, rd;
+#else
+    pid_t pid; int rd;
+#endif
+    int on;
+} Proc;
+
+/* runs args[0] with its stdout (err: its stderr) on a pipe that proc_read reads; its other output
+ * is discarded */
+static int proc_open(Proc *p, const char *const *args, int err) {
+    memset(p, 0, sizeof *p);
+#ifdef _WIN32
+    size_t len = 1;
+    for (int i = 0; args[i]; i++) len += strlen(args[i]) + 3;
+    char *cl = xmalloc(len); cl[0] = 0;
+    for (int i = 0; args[i]; i++) { strcat(cl, i ? " \"" : "\""); strcat(cl, args[i]); strcat(cl, "\""); }
+    wchar_t *wc = widen(cl), *wx = widen(args[0]);
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE rd, wr;
+    /* under the lock: no other child inherits this pipe (one that would keep it open after ffmpeg) */
+    lock();
+    int ok = CreatePipe(&rd, &wr, &sa, 1 << 20);
+    if (ok) {
+        SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+        HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+        STARTUPINFOW si; PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof si); si.cb = sizeof si;
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = nul; si.hStdOutput = err ? nul : wr; si.hStdError = err ? wr : nul;
+        ok = CreateProcessW(wx, wc, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+        CloseHandle(wr); CloseHandle(nul);
+        if (ok) { CloseHandle(pi.hThread); p->proc = pi.hProcess; p->rd = rd; p->on = 1; }
+        else CloseHandle(rd);
+    }
+    unlock();
+    free(cl); free(wc); free(wx);
+    return ok;
+#else
+    int fd[2];
+    lock();
+    if (pipe(fd)) { unlock(); return 0; }
+    fcntl(fd[0], F_SETFD, FD_CLOEXEC); fcntl(fd[1], F_SETFD, FD_CLOEXEC);
+    int nul = open("/dev/null", O_RDWR | O_CLOEXEC);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, nul, 0);
+    posix_spawn_file_actions_adddup2(&fa, fd[1], err ? 2 : 1);
+    posix_spawn_file_actions_adddup2(&fa, nul, err ? 1 : 2);
+    int ok = !posix_spawn(&p->pid, args[0], &fa, NULL, (char *const *)args, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(fd[1]); close(nul);
+    unlock();
+    if (ok) { p->rd = fd[0]; p->on = 1; } else close(fd[0]);
+    return ok;
+#endif
+}
+
+/* reads up to n bytes (fewer only at the end of the output) */
+static size_t proc_read(Proc *p, void *buf, size_t n) {
+    size_t got = 0;
+    while (got < n) {
+#ifdef _WIN32
+        DWORD r = 0;
+        DWORD ask = n - got > (1u << 30) ? (1u << 30) : (DWORD)(n - got);
+        if (!ReadFile(p->rd, (char *)buf + got, ask, &r, NULL) || !r) break;
+#else
+        ssize_t r = read(p->rd, (char *)buf + got, n - got);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+#endif
+        got += (size_t)r;
+    }
+    return got;
+}
+
+/* closes the pipe and waits for the process (stopped first with kill) */
+static void proc_close(Proc *p, int kill_it) {
+    if (!p->on) return;
+#ifdef _WIN32
+    if (kill_it) TerminateProcess(p->proc, 1);
+    CloseHandle(p->rd);
+    WaitForSingleObject(p->proc, INFINITE);
+    CloseHandle(p->proc);
+#else
+    if (kill_it) kill(p->pid, SIGTERM);
+    close(p->rd);
+    int st; waitpid(p->pid, &st, 0);
+#endif
+    p->on = 0;
+}
+
+typedef struct Video {
+    char *path;
+    char codec[64];
+    int vw, vh;               /* stored size; shown at dw x vh (non-square pixels widened) */
+    int dw;
+    double sar, fps;
+    int frames, total;        /* frames played (fewer than total when memory is short) */
+    int has_sound;
+    /* the decoder, used by the loader thread only */
+    Proc dec;
+    int next, w, h;           /* next frame it gives, and their size */
+    int bad;                  /* frames it could not give (shown black) */
+} Video;
+
+static double phys_memory(void) {
+#ifdef _WIN32
+    MEMORYSTATUSEX m; m.dwLength = sizeof m;
+    return GlobalMemoryStatusEx(&m) ? (double)m.ullTotalPhys : 8e9;
+#else
+    long pg = sysconf(_SC_PHYS_PAGES), sz = sysconf(_SC_PAGE_SIZE);
+    return pg > 0 && sz > 0 ? (double)pg * sz : 8e9;
+#endif
+}
+
+/* ffmpeg -i on the file, with its video stream copied to nowhere: the input description (codec,
+ * size, frame rate, sound) and, at the end, the number of frames */
+static int video_probe(Video *v, const char *path, char *err, size_t errn) {
+    const char *ff = find_ffmpeg(), *base = base_name(path);
+    if (!ff) { snprintf(err, errn, "%s: not a .tvpp file, and video files need ffmpeg (not found: --ffmpeg PATH, the PATH, or next to opentvp-play)", base); return 0; }
+    const char *args[] = {ff, "-nostdin", "-hide_banner", "-i", path, "-map", "0:v:0", "-c", "copy", "-f", "null", "-", NULL};
+    Proc p;
+    if (!proc_open(&p, args, 1)) { snprintf(err, errn, "%s: cannot run ffmpeg (%s)", base, ff); return 0; }
+    size_t cap = 1 << 16, len = 0;
+    char *o = xmalloc(cap);
+    for (;;) {
+        if (cap - len < 4096) o = xrealloc(o, cap *= 2);
+        size_t r = proc_read(&p, o + len, 4095);
+        if (!r) break;
+        len += r;
+    }
+    o[len] = 0;
+    proc_close(&p, 0);
+    int nfr = 0;                            /* progress lines: the last frame= is the count */
+    for (char *q = o; (q = strstr(q, "frame=")); q += 6) nfr = atoi(q + 6);
+    char *cut = strstr(o, "\nOutput #");    /* the input description only */
+    if (cut) *cut = 0;
+    char *vl = strstr(o, "Video: ");
+    if (!vl) { snprintf(err, errn, "%s: not a .tvpp file, nor a video ffmpeg can read", base); free(o); return 0; }
+    char line[1024];
+    snprintf(line, sizeof line, "%.*s", (int)strcspn(vl + 7, "\r\n"), vl + 7);
+    sscanf(line, "%63[^ ,]", v->codec);
+    v->sar = 1;
+    double tbr = 0;
+    for (char *seg = line; seg; ) {         /* ", "-separated fields: 1920x1080 [SAR 1:1 DAR 16:9], 25 fps, 25 tbr */
+        char *nx = strstr(seg, ", ");
+        if (nx) *nx = 0;
+        while (*seg == ' ') seg++;
+        int a, b; double f;
+        if (isdigit((unsigned char)seg[0]) && sscanf(seg, "%dx%d", &a, &b) == 2 && a > 0 && b > 0 && !v->vw) { v->vw = a; v->vh = b; }
+        char *s = strstr(seg, "SAR ");
+        if (s && sscanf(s + 4, "%d:%d", &a, &b) == 2 && a > 0 && b > 0) v->sar = (double)a / b;
+        if (sscanf(seg, "%lf", &f) == 1 && f > 0) {
+            size_t l = strlen(seg);
+            if (l > 4 && !strcmp(seg + l - 4, " fps")) v->fps = f;
+            if (l > 4 && !strcmp(seg + l - 4, " tbr")) tbr = f;
+        }
+        seg = nx ? nx + 2 : NULL;
+    }
+    if (v->fps <= 0) v->fps = tbr > 0 ? tbr : 25;
+    /* 23.98, 29.97...: NTSC rates, exactly n * 1000 / 1001 (the frame times depend on it) */
+    double nt = v->fps * 1.001;
+    if (fabs(v->fps - rint(v->fps)) > 1e-3 && fabs(nt - rint(nt)) < 0.01) v->fps = rint(nt) / 1.001;
+    char *du = strstr(o, "Duration: ");
+    int hh, mm; double ssec;
+    if (!nfr && du && sscanf(du + 10, "%d:%d:%lf", &hh, &mm, &ssec) == 3) nfr = (int)rint((hh * 3600 + mm * 60 + ssec) * v->fps);
+    v->has_sound = strstr(o, "Audio: ") != NULL;
+    free(o);
+    if (!v->vw || nfr <= 0) { snprintf(err, errn, "%s: ffmpeg gives no frame size or no frame for this video", base); return 0; }
+    v->dw = (int)rint(v->vw * v->sar);
+    if (v->dw < 1) v->dw = 1;
+    v->total = v->frames = nfr;
+    return 1;
+}
+
+/* frame i of the video, w x h, into fr (0x00RRGGBB); black if ffmpeg cannot give it */
+static void video_frame(Video *v, int i, int w, int h, uint32_t *fr) {
+    size_t sz = (size_t)w * h * 4;
+    if (v->dec.on && (v->next != i || v->w != w || v->h != h)) proc_close(&v->dec, 1);
+    if (!v->dec.on) {
+        const char *ff = find_ffmpeg();
+        char ss[32], vf[64];
+        /* seek a hundredth of a frame early: frame i comes first, whatever the rounding */
+        snprintf(ss, sizeof ss, "%.6f", i > 0 ? (i - 0.01) / v->fps : 0.0);
+        snprintf(vf, sizeof vf, "scale=%d:%d:flags=area", w, h);
+        const char *args[] = {ff, "-nostdin", "-v", "quiet", "-ss", ss, "-i", v->path, "-map", "0:v:0", "-vf", vf,
+                              "-pix_fmt", "bgr0", "-f", "rawvideo", "-", NULL};
+        if (!ff || !proc_open(&v->dec, args, 0)) { memset(fr, 0, sz); v->bad++; return; }
+        v->next = i; v->w = w; v->h = h;
+    }
+    if (proc_read(&v->dec, fr, sz) != sz) { proc_close(&v->dec, 1); memset(fr, 0, sz); v->bad++; return; }
+    for (size_t k = 0; k < sz / 4; k++) fr[k] &= 0xffffff;
+    v->next++;
+}
+
+/* stops the decoder (the loader is done, or stopped) */
+static void video_end(Video *v) { proc_close(&v->dec, 1); }
+static void video_free(Video *v) { video_end(v); free(v->path); free(v); }
+
+static int is_tvpp(const char *path) {
+    size_t l = strlen(path);
+    return l >= 5 && !strcasecmp(path + l - 5, ".tvpp");
+}
+
+/* a video opened as a file of one clip: a project of its size and frame rate, no layer, its sound
+ * as the clip's only track */
+static File *load_video(const char *path, Section ***out, int *nout, char *err, size_t errn) {
+    Video *v = xcalloc(sizeof *v);
+    if (!video_probe(v, path, err, errn)) { free(v); return NULL; }
+    v->path = strdup(path);
+    File *F = xcalloc(sizeof *F);
+    F->path = strdup(path);
+    F->base = base_name(F->path);
+    F->vid = v;
+    Project *P = &F->P;
+    P->width = P->out_w = v->dw; P->height = P->out_h = v->vh;
+    P->fps = P->out_fps = v->fps;
+    P->author = strdup(""); P->modified = strdup("");
+    P->nclips = 1;
+    P->clips = xcalloc(sizeof(Clip));
+    Clip *C = &P->clips[0];
+    C->name = strdup(F->base);
+    C->mark_in = C->mark_out = -1;
+    C->sound.volume = 1;
+    if (v->has_sound) {
+        C->sound.t = xcalloc(sizeof(SoundTrack));
+        C->sound.n = 1;
+        C->sound.t[0].file = strdup(path);
+        C->sound.t[0].found = 1;
+        C->sound.t[0].volume = 1;
+    }
+    Section *s = xcalloc(sizeof *s);
+    s->F = F; s->C = C; s->number = 1;
+    section_size(s);
+    /* every frame stays in memory: at most half of it for one video, the rest left out (said so) */
+    double fb = (double)s->w * s->h * 4, budget = phys_memory() / 2;
+    if (v->frames * fb > budget) {
+        v->frames = (int)(budget / fb);
+        if (v->frames < 1) v->frames = 1;
+        fprintf(stderr, "  ⚠ %s: %d frames, too many to keep in memory at this resolution: the first %d only (%.1f s)\n",
+                F->base, v->total, v->frames, v->frames / v->fps);
+    }
+    C->frames = C->visible_frames = v->frames;
+    s->f0 = 0; s->f1 = v->frames - 1; s->n = v->frames;
+    s->fps = v->fps;
+    s->frames = xcalloc(sizeof(uint32_t *) * s->n);
+    section_keys(s);
+    section_sound(s);
+    Section **list = xcalloc(sizeof(Section *));
+    list[0] = s;
+    *out = list; *nout = 1;
+    return F;
+}
+
 /* opens a file and prepares its playable clips (all of them, or only clip `clip`); NULL and a message on error */
 static File *load_file(const char *path, int clip, int f0, int f1, Section ***out, int *nout, char *err, size_t errn) {
+    if (!is_tvpp(path)) return load_video(path, out, nout, err, errn);
     jmp_buf jb;
     File *F = xcalloc(sizeof *F);
     Section **list = xcalloc(sizeof(Section *));
@@ -1454,8 +1740,8 @@ static const char *HELP[][2] = {
     {"Q", "quit"},
     {"F1 or ?", "show / hide this help"},
     {"", 0},
-    {"Drop .tvpp files on the window: top half replaces the timeline,", 0},
-    {"  bottom half appends them to it.", 0},
+    {"Drop .tvpp or video files on the window: top half replaces the timeline,", 0},
+    {"  bottom half appends them to it. Videos (.mov, .mp4...) need ffmpeg.", 0},
     {"Bottom left: preview resolution (half or full). Bottom right, before fullscreen:", 0},
     {"  the sound button: volume, scrub sound (each frame shown while paused or", 0},
     {"  scrubbing plays its own sound) and mute; the mouse wheel over it sets the", 0},
@@ -1513,6 +1799,14 @@ static void draw_info(void) {
     L[n++].cell[0] = "";
     if (NFILES > 1) ROW("Files", fmt("%d open; below, the file of the current clip", NFILES));
     ROW("File", cs->F->base);
+    const Video *V = cs->F->vid;
+    if (V) {
+        ROW("Video", fmt("%s, %d x %d%s, %g fps (read by ffmpeg)", V->codec, V->vw, V->vh,
+                         fabs(V->sar - 1) > 1e-3 ? fmt(", non-square pixels: shown %d x %d", V->dw, V->vh) : "", V->fps));
+        ROW("Length", fmt("%d frames, %.2f s", V->total, V->total / V->fps));
+        if (V->frames < V->total) { L[n].colour = COL_WAIT; ROW("", fmt("too long to keep in memory: the first %d frames only (%.2f s)", V->frames, V->frames / V->fps)); }
+        if (V->bad) { L[n].colour = COL_WAIT; ROW("", fmt("%d frame(s) ffmpeg could not give: shown black", V->bad)); }
+    } else {
     ROW("Canvas", fmt("%d x %d", P->width, P->height));
     ROW("Camera", fmt("%d x %d, %g fps", P->out_w, P->out_h, P->out_fps));
     ROW("Frame rate", fmt("%g fps", P->fps));
@@ -1521,6 +1815,7 @@ static void draw_info(void) {
         ROW("", fmt("camera at %g fps: TVPaint resamples when rendering, played here at %g fps", P->out_fps, P->fps));
     }
     ROW("Author", fmt("%s, modified %s", *P->author ? P->author : "?", *P->modified ? P->modified : "?"));
+    }
     lock(); int nl = loaded_total(); size_t bytes = 0;
     for (int k = 0; k < NSEC; k++) bytes += (size_t)sec(k)->nloaded * sec(k)->w * sec(k)->h * 4;
     unlock();
@@ -1543,20 +1838,21 @@ static void draw_info(void) {
         const char *v[MAXCELLS] = {NFILES > 1 ? fmt("%d.%d", fi + 1, s->number) : fmt("%d", s->number),
                                    fmt("%s%s", C->name, C->hidden ? " (hidden)" : ""),
                                    fmt("%d-%d", s->f0, s->f1), fmt("%d", s->n), seconds(s->n, s->fps), marks,
-                                   fmt("%d (%d visible)", C->nlayers, vis)};
+                                   s->F->vid ? "video" : fmt("%d (%d visible)", C->nlayers, vis)};
         for (int c = 0; c < MAXCELLS; c++) { L[n].cell[c] = v[c]; L[n].col[c] = cols[c]; }
         L[n++].colour = s == cs ? COL_PLAYED : (!s->active ? COL_DIM : (C->hidden ? COL_HIDDEN : 0));
     }
     Clip *C = cs->C;
     L[n++].cell[0] = "";
     L[n].colour = COL_DIM; L[n++].cell[0] = fmt("Current clip: %s", C->name);
-    if (C->npts)
+    if (V) ;                                 /* a video: no camera, background or layers */
+    else if (C->npts)
         ROW("Camera", fmt("%d point(s), %s profile%s", C->npts,
                           C->prof_type == 1 ? "linear" : (C->prof_type == 2 ? "polynomial" : "curve"),
                           C->blur > 0 ? fmt(", motion blur %g", C->blur) : ""));
     else
         ROW("Camera", "none (centred, zoom 1)");
-    ROW("Background", fmt("#%02X%02X%02X%s", (int)(cs->bg[0] * 255 + 0.5), (int)(cs->bg[1] * 255 + 0.5),
+    if (!V) ROW("Background", fmt("#%02X%02X%02X%s", (int)(cs->bg[0] * 255 + 0.5), (int)(cs->bg[1] * 255 + 0.5),
                           (int)(cs->bg[2] * 255 + 0.5), C->has_bg && memcmp(C->bg1, C->bg2, 3) ? " (checkerboard: first colour)" : ""));
     int unsup = 0;
     for (int l = 0; l < C->nlayers; l++) {
@@ -1781,7 +2077,7 @@ static void draw_bar(void) {
         int new_file = k == 0 || sec(k - 1)->F != s->F;
         if (k > 0) fill(sx, ly - 2 * u, new_file && NFILES > 1 ? 2 * u : u, cy + th - ly + 4 * u, new_file && NFILES > 1 ? COL_DIM : COL_SEP);
         char lab[1200];
-        const char *pre = NFILES > 1 && new_file ? s->F->base : "";
+        const char *pre = NFILES > 1 && new_file && !s->F->vid ? s->F->base : "";   /* a video's clip is named after it */
         snprintf(lab, sizeof lab, "%s%s%s (%s%s%d frames)", pre, *pre ? ": " : "", s->C->name, s->C->hidden ? "hidden, " : "",
                  s->R.canvas ? "canvas, " : "", s->n);
         if (text_width(lab) > ex - sx - 6 * u) snprintf(lab, sizeof lab, "%s%s%s (%d)", pre, *pre ? ": " : "", s->C->name, s->n);
@@ -1876,7 +2172,7 @@ static void draw_empty(void) {
     int m = 24 * g_ui;
     frame_rect(m, m, g_ww - 2 * m, g_wh - 2 * m, g_ui, COL_SEP);
     const char *t = "Drop a .tvpp file here";
-    const char *sub = "several files play one after the other.   F1: keyboard shortcuts";
+    const char *sub = "or a video (with ffmpeg); several files play one after the other.   F1: keyboard shortcuts";
     g_tmul = 2;
     text((g_ww - text_width(t)) / 2, g_wh / 2 - font_h(), t, COL_ICON, 0);
     g_tmul = 1;
@@ -2088,6 +2384,7 @@ static void copy_frame(void) {
 
 static void toggle_canvas(void) {
     Section *s = sec(section_of(g_cur));
+    if (s->F->vid) { toast("A video has no canvas outside its frame"); return; }
     set_canvas(s, !s->R.canvas);
     char m[300];
     snprintf(m, sizeof m, s->R.canvas ? "%s: whole canvas, outside the camera darkened" : "%s: camera view", s->C->name);
@@ -2287,18 +2584,19 @@ static void repaint_now(void) { draw(); g_dirty = 0; }
 static void play_usage(void) {
     const char *u =
         "opentvp-play " OPENTVP_VERSION " — plays TVPaint 11 files (.tvpp) without TVPaint\n\n"
-        "  opentvp-play [file.tvpp file2.tvpp ...] [options]\n\n"
+        "  opentvp-play [file.tvpp video.mov ...] [options]\n\n"
         "  every clip of every file is played, in order; clips hidden in TVPaint: key H\n"
-        "  without a file, the window waits for .tvpp files to be dropped on it\n"
+        "  any other file is played as a video, read by ffmpeg (e.g. the animatic of the shots around)\n"
+        "  without a file, the window waits for files to be dropped on it\n"
         "  --clip N            one file only: play only its clip N\n"
         "  --frames A-B        with --clip: range, from 0 (default: in/out marks, otherwise all visible content)\n"
         "  --canvas            whole canvas without the camera framing, outside the camera darkened (key C, per clip)\n"
         "  --scale S           preview resolution for this session (the window menu saves 1 or 0.5; default 0.5)\n"
         "  --blur-samples N    motion blur samples (8)\n"
         "  --threads N         render threads (default: all cores)\n"
-        "  --ffmpeg PATH       ffmpeg used for sound files other than WAV (default: the PATH, then next to the player)\n\n"
+        "  --ffmpeg PATH       ffmpeg used for videos and sound files other than WAV (default: the PATH, then next to the player)\n\n"
         "In the player, F1 shows the keyboard shortcuts and Ctrl+I the file information.\n"
-        "Drop .tvpp files on the window to replace or extend the timeline.\n";
+        "Drop .tvpp or video files on the window to replace or extend the timeline.\n";
     fputs(u, stderr);
 #ifdef _WIN32
     if (g_own_console) msgbox_error(u);
@@ -2342,14 +2640,15 @@ int main(int argc, char **argv) {
     lock(); if (clip) { g_show_hidden = 1; rebuild(); NHIDDEN = 0; } unlock();
     g_in = 0; g_out = NFR - 1;
     for (int f = 0; f < NFILES; f++) {
-        printf("%s — %d x %d camera, %g fps\n", FILES[f]->path, FILES[f]->P.out_w, FILES[f]->P.out_h, FILES[f]->P.fps);
+        printf("%s — %d x %d %s, %g fps\n", FILES[f]->path, FILES[f]->P.out_w, FILES[f]->P.out_h,
+               FILES[f]->vid ? "video" : "camera", FILES[f]->P.fps);
         for (int k = 0; k < NALL; k++)
             if (SECS[k]->F == FILES[f])
                 printf("  %s: frames %d to %d%s\n", SECS[k]->C->name, SECS[k]->f0, SECS[k]->f1,
                        SECS[k]->active ? "" : " (hidden in TVPaint: key H to show it)");
     }
     if (NFILES) printf("%d clip(s), %d frames, preview at %g %%%s\n", NSEC, NFR, g_scale * 100, g_canvas_all ? ", whole canvas" : "");
-    else printf("no file: waiting for .tvpp files dropped on the window\n");
+    else printf("no file: waiting for .tvpp or video files dropped on the window\n");
     fflush(stdout);
 
     update_title();
