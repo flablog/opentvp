@@ -1736,7 +1736,7 @@ static const char *HELP[][2] = {
     {"F or F11", "fullscreen (or double-click the picture)"},
     {"Ctrl + I", "file information (resolution, frame rate, clips...)"},
     {"Ctrl + C", "copy the current frame to the clipboard (preview resolution)"},
-    {"Esc", "close this panel / leave fullscreen"},
+    {"Esc or click", "close this panel (Esc: also leave fullscreen)"},
     {"Q", "quit"},
     {"F1 or ?", "show / hide this help"},
     {"", 0},
@@ -2486,6 +2486,7 @@ static void key(int k) {
 
 static void handle(const Event *e) {
     int u = g_ui, in_bar = bar_visible() && e->y >= bar_top();
+    static int panel_click;                 /* the last click closed a panel */
     switch (e->type) {
     case EV_QUIT: exit(0);
     case EV_REDRAW: g_dirty = 1; break;
@@ -2498,9 +2499,15 @@ static void handle(const Event *e) {
         break;
     }
     case EV_DOUBLE:
-        if (!in_bar && !g_menu && !g_vmenu && !plat_alt()) { toggle_fullscreen(); break; }
+        if (panel_click) { panel_click = 0; break; }    /* the first click closed a panel: not a double-click */
+        if (!in_bar && !g_menu && !g_vmenu && !g_panel && !plat_alt()) { toggle_fullscreen(); break; }
         /* fall through: a quick second click on the controls is a normal click */
     case EV_DOWN: {
+        panel_click = 0;
+        if (g_panel && !in_bar && !g_menu && !g_vmenu) {   /* help or information shown: a click on the picture closes it */
+            g_panel = 0; g_dirty = 1; panel_click = 1;
+            break;
+        }
         if (g_menu) {                            /* open menu: a choice, or a click elsewhere closes it */
             int x, y, w, ih; menu_rect(&x, &y, &w, &ih);
             if (e->x >= x && e->x < x + w && e->y >= y && e->y < y + 2 * ih) choose_scale(MENU_SCALE[(e->y - y) / ih]);
