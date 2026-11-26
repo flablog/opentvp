@@ -247,13 +247,17 @@ typedef struct { double x, y, rot, zoom; } CamPt;
 /* sound: the file holds no audio, only a path per track (docs/FORMAT.md section 8) */
 typedef struct {
     char *file;
-    char *nearby;                /* its name in the folder of the .tvpp, looked at when file is not found */
-    int found, resolved, mute;  /* resolved: file not found, nearby found (used instead) */
+    char *tvpp;                 /* the .tvpp: a file not found is looked for from there (find_moved) */
+    char *nearby;               /* its name in the folder of the .tvpp (shown when not found anywhere) */
+    int found, mute;
+    char *resolved;             /* file not found: where find_moved found it, NULL if nowhere */
+    const char *resolved_by;    /* "next to the .tvpp" or "by its folders" */
     double offset, volume, fade_in[2], fade_out[2];
-    /* set by each mix (for the player): why the track was not loaded ("" when it was), and
-       whether the file next to the .tvpp was used */
+    /* set by each mix (for the player): why the track was not loaded ("" when it was), and the
+       file used instead of its own path (NULL if none) */
     char problem[160];
-    int used_near;
+    char *used;
+    const char *used_by;
 } SoundTrack;
 typedef struct { double volume; int mute; SoundTrack *t; int n; } Sound;
 
@@ -451,6 +455,76 @@ static char *next_to_tvpp(const char *tvpp, const char *file) {
     return r;
 }
 
+/* "C:/a/b" -> root "C:", parts a, b; "//server/share/a" -> "//server/share", a; "/a" -> "", a.
+ * Slashes normalised, "." and ".." resolved; parts point into *buf (free it). Same as the Python. */
+static int split_root(const char *path, char **buf, char *root, size_t rootn, char ***parts) {
+    char *p = strdup(path);
+    for (char *q = p; *q; q++) if (*q == '\\') *q = '/';
+    char *rest;
+    if (p[0] == '/' && p[1] == '/') {
+        char *a = strchr(p + 2, '/'), *b = a ? strchr(a + 1, '/') : NULL;
+        size_t l = b ? (size_t)(b - p) : strlen(p);
+        snprintf(root, rootn, "%.*s", (int)l, p);
+        rest = p + l;
+    } else if (p[0] && p[1] == ':') {
+        snprintf(root, rootn, "%.2s", p);
+        rest = p + 2;
+    } else { root[0] = 0; rest = p; }
+    int n = 0;
+    char **v = xmalloc(sizeof(char *) * (strlen(rest) / 2 + 2));
+    for (char *c = rest; c; ) {
+        char *e = strchr(c, '/');
+        if (e) *e = 0;
+        if (!strcmp(c, "..")) { if (n) n--; }
+        else if (*c && strcmp(c, ".")) v[n++] = c;
+        c = e ? e + 1 : NULL;
+    }
+    *buf = p; *parts = v;
+    return n;
+}
+
+/* a sound file not found at its path: where it is found (malloc'd), *how saying how, or NULL.
+ * 1. its name next to the .tvpp;
+ * 2. the project moved to another disk or studio, same folders under a new root: the end of its
+ *    path (its root left out, then one more folder each time, down to a folder and the file name)
+ *    under each folder above the .tvpp, nearest first. Longest ends first: the most precise match
+ *    wins. Only folders above the .tvpp are tried, never the old root (perhaps a network drive
+ *    that is not there). Same as the Python (opentvp_info.find_moved). */
+static char *find_moved(const char *tvpp, const char *file, const char **how) {
+    if (!file[0]) return NULL;
+    char *nb = next_to_tvpp(tvpp, file);
+    if (file_exists(nb)) { *how = "next to the .tvpp"; return nb; }
+    free(nb);
+    char cwd[2048] = "", *t;
+    int abs_path = tvpp[0] == '/' || tvpp[0] == '\\' || (tvpp[0] && tvpp[1] == ':' && (tvpp[2] == '/' || tvpp[2] == '\\'));
+    if (!abs_path) {
+#ifdef _WIN32
+        wchar_t w[1024];
+        if (_wgetcwd(w, 1024)) WideCharToMultiByte(CP_UTF8, 0, w, -1, cwd, sizeof cwd, NULL, NULL);
+#else
+        if (!getcwd(cwd, sizeof cwd)) cwd[0] = 0;
+#endif
+    }
+    t = xmalloc(strlen(cwd) + strlen(tvpp) + 2);
+    sprintf(t, "%s%s%s", cwd, abs_path ? "" : "/", tvpp);
+    char root[600], *tb, *fb, **tp, **fp;
+    int nt = split_root(t, &tb, root, sizeof root, &tp) - 1;      /* folders of the .tvpp */
+    char froot[600];
+    int nf = split_root(file, &fb, froot, sizeof froot, &fp);
+    char *found = NULL;
+    size_t cap = strlen(t) + strlen(file) + 16;
+    char *cand = xmalloc(cap);
+    for (int s = 0; s < nf - 1 && !found; s++)         /* fp[s..] keeps a folder and the file name */
+        for (int k = nt; k >= 0 && !found; k--) {
+            strcpy(cand, root); strcat(cand, "/");
+            for (int i = 0; i < k; i++) { strcat(cand, tp[i]); strcat(cand, "/"); }
+            for (int i = s; i < nf; i++) { strcat(cand, fp[i]); if (i + 1 < nf) strcat(cand, "/"); }
+            if (file_exists(cand)) { found = strdup(cand); *how = "by its folders"; }
+        }
+    free(cand); free(t); free(tb); free(tp); free(fb); free(fp);
+    return found;
+}
+
 static Sound read_sound(const uint8_t *a, const uint8_t *b, const char *level, const char *tvpp) {
     Sound S = {1, 0, NULL, 0};
     KVList h = read_ini_section(a, (size_t)(b - a), level);
@@ -468,10 +542,9 @@ static Sound read_sound(const uint8_t *a, const uint8_t *b, const char *level, c
         const char *f = kv_get(&t, "filepath");
         T->file = strdup(f ? f : "");
         T->found = file_exists(T->file);
-        if (T->file[0]) {
-            T->nearby = next_to_tvpp(tvpp, T->file);
-            T->resolved = !T->found && file_exists(T->nearby);
-        }
+        T->tvpp = strdup(tvpp);
+        if (T->file[0]) T->nearby = next_to_tvpp(tvpp, T->file);
+        if (!T->found) T->resolved = find_moved(tvpp, T->file, &T->resolved_by);
         T->offset = kv_num(&t, "offset", 0);
         T->volume = kv_num(&t, "volume", 1);
         T->mute = kv_num(&t, "mute", 0) == 1;
@@ -1082,7 +1155,9 @@ static void json_sound(const Sound *S) {
         const SoundTrack *T = &S->t[i];
         printf("%s{\"index\": %d, \"file\": ", i ? ", " : "", i + 1); json_str(stdout, T->file);
         printf(", \"found\": %s, \"resolved\": ", T->found ? "true" : "false");
-        if (T->resolved) json_str(stdout, T->nearby); else printf("null");
+        if (T->resolved) json_str(stdout, T->resolved); else printf("null");
+        printf(", \"resolved_by\": ");
+        if (T->resolved) json_str(stdout, T->resolved_by); else printf("null");
         printf(", \"offset\": %g, \"volume\": %g, \"mute\": %s, \"fade_in\": [%g, %g], \"fade_out\": [%g, %g]}",
                T->offset, T->volume, T->mute ? "true" : "false",
                T->fade_in[0], T->fade_in[1], T->fade_out[0], T->fade_out[1]);
@@ -1098,8 +1173,10 @@ static void print_sound(const Sound *S, const char *title, const char *ind) {
     printf("\n");
     for (int i = 0; i < S->n; i++) {
         const SoundTrack *T = &S->t[i];
-        printf("%s  track %d: %s%s\n", ind, i + 1, T->file, T->found ? "" : T->resolved ? "  (file not found, found next to the .tvpp)"
-                                                                                       : "  (file not found, nor next to the .tvpp)");
+        printf("%s  track %d: %s", ind, i + 1, T->file);
+        if (T->resolved) printf("  (file not found, found %s: %s)", T->resolved_by, T->resolved);
+        else if (!T->found) printf("  (file not found, nor next to the .tvpp, nor by its folders)");
+        printf("\n");
         printf("%s    offset %g s, volume %g", ind, T->offset, T->volume);
         if (T->mute) printf(", muted");
         if (T->fade_in[1] > T->fade_in[0]) printf(", fade in %g-%g s", T->fade_in[0], T->fade_in[1]);
@@ -1689,17 +1766,19 @@ static double snd_envelope(double s, const double fin[2], const double fout[2]) 
 static void add_tracks(double *out, long long n, double t0, const Sound *S, const char *label) {
     for (int k = 0; k < S->n; k++) {
         SoundTrack *T = &S->t[k];      /* the tracks themselves are not const: problem is set here */
-        T->problem[0] = 0; T->used_near = 0;
+        T->problem[0] = 0; free(T->used); T->used = NULL; T->used_by = NULL;
         if (T->mute) continue;
         char *mp = sound_map_path(T->file);
         if (!file_exists(mp)) {
-            if (!T->nearby || !file_exists(T->nearby)) {
-                printf("  ⚠ %s %d: file not found (nor next to the .tvpp), skipped: %s\n", label, k + 1, mp);
+            const char *how = NULL;
+            char *mv = find_moved(T->tvpp ? T->tvpp : "", T->file, &how);
+            if (!mv) {
+                printf("  ⚠ %s %d: file not found (nor next to the .tvpp, nor by its folders), skipped: %s\n", label, k + 1, mp);
                 snprintf(T->problem, sizeof T->problem, "file not found");
                 free(mp); continue;
             }
-            free(mp); mp = strdup(T->nearby); T->used_near = 1;
-            printf("  %s %d: file not found, using the one next to the .tvpp: %s\n", label, k + 1, mp);
+            free(mp); mp = mv; T->used = strdup(mv); T->used_by = how;
+            printf("  %s %d: file not found, found %s: %s\n", label, k + 1, how, mp);
         }
         Wav W; char why[128];
         const char *err = wav_read(mp, &W, why, sizeof why);

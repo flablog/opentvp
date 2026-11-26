@@ -383,10 +383,63 @@ def next_to_tvpp(tvpp, file):
     return tvpp[:cut + 1] + re.split(r'[\\/]', file)[-1]
 
 
+def _split_root(p):
+    """'C:/a/b' -> ('C:', ['a', 'b']); '//server/share/a' -> ('//server/share', ['a']); '/a' -> ('', ['a']).
+    Slashes normalised; '.' and '..' resolved."""
+    p = p.replace('\\', '/')
+    if p.startswith('//'):
+        q = p[2:].split('/')
+        root, rest = '//' + '/'.join(q[:2]), q[2:]
+    elif len(p) >= 2 and p[1] == ':':
+        root, rest = p[:2], p[2:].split('/')
+    else:
+        root, rest = '', p.split('/')
+    parts = []
+    for c in rest:
+        if c == '..':
+            if parts:
+                parts.pop()
+        elif c not in ('', '.'):
+            parts.append(c)
+    return root, parts
+
+
+def _is_absolute(p):
+    p = p.replace('\\', '/')
+    return p.startswith('/') or (len(p) >= 3 and p[1] == ':' and p[2] == '/')
+
+
+def find_moved(tvpp, file):
+    """A sound file not found at its path: (path, how) where it is found, or (None, None).
+    1. its name next to the .tvpp ('next to the .tvpp');
+    2. the project moved to another disk or studio, same folders under a new root: the end of its
+       path (its root left out, then one more folder each time, down to a folder and the file
+       name) under each folder above the .tvpp, nearest first ('by its folders'). Longest ends
+       first: the most precise match wins. Only folders above the .tvpp are tried, never the old
+       root (perhaps a network drive that is not there)."""
+    if not file:
+        return None, None
+    near = next_to_tvpp(tvpp, file)
+    if os.path.isfile(near):
+        return near, 'next to the .tvpp'
+    t = tvpp if _is_absolute(tvpp) else os.getcwd() + '/' + tvpp
+    root, parts = _split_root(t)
+    dirs = parts[:-1]
+    above = [root + '/' + ''.join(c + '/' for c in dirs[:k]) for k in range(len(dirs), -1, -1)]
+    comps = _split_root(file)[1]
+    for s in range(len(comps) - 1):          # comps[s:] keeps at least a folder and the file name
+        end = '/'.join(comps[s:])
+        for a in above:
+            if os.path.isfile(a + end):
+                return a + end, 'by its folders'
+    return None, None
+
+
 def _sound(d, start, end, level, tvpp):
     """Sound tracks of the project (level 'sound') or of a clip (level 'audio'): INI sections
     [level] then [level+N]. The audio itself is not in the file: each track gives a path. A file
-    not found there but found next to the .tvpp gives 'resolved', the path used instead."""
+    not found there but found elsewhere (find_moved) gives 'resolved', the path used instead, and
+    'resolved_by' (next to the .tvpp, or by its folders)."""
     def section(name):
         m = re.compile(rb'\[' + re.escape(name.encode()) + rb'\]\n((?:[^\[\n][^\n]*\n)*)').search(d, start, end)
         if not m:
@@ -401,12 +454,13 @@ def _sound(d, start, end, level, tvpp):
         num = lambda k, dflt=0.0: float(t.get(k, dflt) or dflt)
         path = t.get('filepath', '')
         found = bool(path) and os.path.isfile(path)
-        near = next_to_tvpp(tvpp, path) if path and not found else None
+        moved, how = find_moved(tvpp, path) if not found else (None, None)
         tracks.append({
             'index': n + 1,
             'file': path,
             'found': found,
-            'resolved': near if near and os.path.isfile(near) else None,
+            'resolved': moved,
+            'resolved_by': how,
             'offset': num('offset'),
             'volume': num('volume', 1.0),
             'mute': t.get('mute') == '1',
@@ -516,8 +570,8 @@ def _print_sound(s, title, indent):
             line += f", fade in {t['fade_in'][0]:g}-{t['fade_in'][1]:g} s"
         if t['fade_out'][1] > t['fade_out'][0]:
             line += f", fade out {t['fade_out'][0]:g}-{t['fade_out'][1]:g} s"
-        where = ('' if t['found'] else '  (file not found, found next to the .tvpp)' if t['resolved']
-                 else '  (file not found, nor next to the .tvpp)')
+        where = ('' if t['found'] else f"  (file not found, found {t['resolved_by']}: {t['resolved']})" if t['resolved']
+                 else '  (file not found, nor next to the .tvpp, nor by its folders)')
         print(f"{indent}  track {t['index']}: {t['file']}{where}")
         print(f"{indent}    {line}")
 

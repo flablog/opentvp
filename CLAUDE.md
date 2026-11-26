@@ -30,4 +30,5 @@ A personal project of Flavio Perez (not a Les Fées Spéciales project, see the 
 - TVPaint 12: regenerate the corpus with the same scripts and compare.
 - Sound (`docs/FORMAT.md` §8): info and WAV export done. Player: plays each clip's mix, project tracks included (audio thread, cued on the displayed frame). Export: project tracks left out like TVPaint's clip export, unless `--project-sound`. Fades measured both ways (B05). Project timeline measured (D02C / D02D: visible clips end to end, hidden ones left out). WAV read directly, any other format through an external ffmpeg (optional, never linked); TVPaint's own handling of compressed sources (encoder delay, MOV edit lists) not measured yet: ffmpeg trims them.
 - Reference and folder layers: not studied.
+- Writer (branch `writer`): commands to rewrite the paths of linked files (sound tracks…) in a batch of `.tvpp` files, nothing else touched (studios receiving files from elsewhere).
 - After Effects import (ExtendScript reading the exposure JSON).

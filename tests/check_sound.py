@@ -7,8 +7,8 @@
    track, the clips following one another (C = Python, byte for byte). D02C / D02D: TVPaint's
    project export (three clips, the first one hidden in D02D) matches the clips' WAVs one after
    the other, hidden clips left out.
-   A .tvpp copied alone, with its sound file next to it: the file is found there (same WAV); without
-   it, the track is reported.
+   A .tvpp whose sound files are not at their path: found next to it, or by their folders when the
+   project moved under another root (same WAV); found nowhere, the track is reported.
 4. With ffmpeg available: the sound files re-encoded in other formats (AIFF, FLAC, MOV, MP3), under
    the same names, are decoded through ffmpeg: lossless formats give the same WAV as the sources.
    TVPaint's AAC export starts with a 1023-sample encoder delay; the first 50 ms are skipped
@@ -122,40 +122,52 @@ def check_no_ffmpeg(tmp, tvpp, k):
     return 0 if ok else 1
 
 
-def check_next_to_tvpp(tmp, tvpp, k, ref):
-    """Sound files linked with a path that does not exist here (no --sound-map): found next to the
-    .tvpp they are used, with a message, and give the same WAV; not found there either, reported."""
+# the corpus links C:/projets/nebuleuse/TECH/test_tvpp/sorties18/sources_son/<file>, which may
+# exist on this machine: the copies below link Q:/studio1/... instead (same length, so the rest of
+# the file is unchanged), a path found nowhere, whose folders are rebuilt where needed
+OLD_DIR = b'C:/projets/nebuleuse/TECH/test_tvpp/sorties18'
+NEW_DIR = b'Q:/studio1/nebuleuse/TECH/test_tvpp/sorties18'
+
+
+def check_moved(tmp, tvpp, k, ref):
+    """Sound files linked with a path that does not exist here (no --sound-map):
+    next to: the file next to the .tvpp is used; moved: the project moved under another root with
+    the same folders (VER/40_anim/<file>.tvpp, VER/sorties18/sources_son/<sound>) is found by its
+    folders; alone: reported. Same WAV as with --sound-map, same messages in C and Python."""
     fails = 0
-    for case in ('next to', 'alone'):
-        d = os.path.join(tmp, 'near_' + case.replace(' ', '_'))
+    sources = [os.path.basename(t['file']) for t in ti.read_tvpp(tvpp)['clips'][k - 1]['sound']['tracks']]
+    data = open(tvpp, 'rb').read()
+    assert len(OLD_DIR) == len(NEW_DIR) and OLD_DIR in data
+    for case, expect in (('next to', 'found next to the .tvpp'), ('moved', 'found by its folders'),
+                         ('alone', '(nor next to the .tvpp, nor by its folders)')):
+        base = os.path.join(tmp, 'moved_' + case.replace(' ', '_'))
+        d = os.path.join(base, 'VER', '40_anim') if case == 'moved' else base
         os.makedirs(d)
-        f = shutil.copy(tvpp, d)
-        info = ti.read_tvpp(f)
-        if case == 'next to':
-            for t in info['clips'][k - 1]['sound']['tracks']:
-                shutil.copy(os.path.join(DATA, 'sources_son', os.path.basename(t['file'])), d)
+        f = os.path.join(d, os.path.basename(tvpp))
+        open(f, 'wb').write(data.replace(OLD_DIR, NEW_DIR))
+        snd = {'next to': d, 'moved': os.path.join(base, 'VER', 'sorties18', 'sources_son'), 'alone': None}[case]
+        if snd:
+            os.makedirs(snd, exist_ok=True)
+            for name in sources:
+                shutil.copy(os.path.join(DATA, 'sources_son', name), snd)
         outs, wavs = {}, {}
         for impl in ('c', 'python'):
-            o = os.path.join(d, 'out_' + impl)
-            # the linked folder may exist on this machine: mapped to a folder that does not
-            outs[impl] = run(impl, f, o, '--clip', str(k), '--scale', '0.25', '--sound',
-                             '--sound-map', MAP.split('=')[0] + '=' + os.path.join(tmp, 'nowhere'))
+            o = os.path.join(base, 'out_' + impl)
+            outs[impl] = run(impl, f, o, '--clip', str(k), '--scale', '0.25', '--sound')
             w = glob.glob(os.path.join(o, '*.wav'))
             wavs[impl] = open(w[0], 'rb').read() if w else None
         msg = []
         if sound_lines(outs['c']) != sound_lines(outs['python']):
             msg.append('C and Python sound messages differ')
-        if case == 'next to':
-            if 'using the one next to the .tvpp' not in outs['c']:
-                msg.append('file next to the .tvpp not used')
+        if expect not in outs['c']:
+            msg.append(f'"{expect}" not said')
+        if snd:
             if wavs['c'] != ref or wavs['python'] != ref:
                 msg.append('WAV differs from the one with --sound-map')
-            if not all(t['found'] or t['resolved'] for t in ti.read_tvpp(f)['clips'][k - 1]['sound']['tracks']):
+            if not all(t['resolved'] for t in ti.read_tvpp(f)['clips'][k - 1]['sound']['tracks']):
                 msg.append('info: no resolved path')
-        elif '(nor next to the .tvpp)' not in outs['c']:
-            msg.append('missing file not reported')
         fails += bool(msg)
-        print(f'{"sound file " + case + " .tvpp":28s} {os.path.basename(tvpp)[:-5]} clip {k}{"":12s} '
+        print(f'{"sound file " + case:28s} {os.path.basename(tvpp)[:-5]} clip {k}{"":12s} '
               f'{"OK" if not msg else "FAIL: " + "; ".join(msg)}')
     return fails
 
@@ -278,7 +290,7 @@ def main():
         fails += check_project_sound(tmp)
         fails += check_project_export(tmp)
         (tv, k), (ref, _) = next((key, v) for key, v in refs.items() if v[1])
-        fails += check_next_to_tvpp(tmp, tv, k, ref)
+        fails += check_moved(tmp, tv, k, ref)
         if ffmpeg and refs:
             print()
             fails += check_formats(tmp, refs)

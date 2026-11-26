@@ -6,6 +6,7 @@ Versions follow the `VERSION` file; a release is a `vX.Y.Z` tag. Frame numbers h
 
 ### Added
 - `opentvp-play` plays video files (`.mov`, `.mp4`…) when ffmpeg is found, among the `.tvpp` files: for example the animatic of the shots around a shot not drawn yet. Each video is one clip, at its own frame rate, with its sound; its frames are decoded by ffmpeg at the preview resolution. Ctrl+I shows its codec, size, frame rate and length.
+- A sound file not found at its path nor next to the `.tvpp` is looked for by its folders: when the project moved to another disk or studio with the same folders under a new root (`c:/projets/VERONESE/60_EXPORTS/…` linked, the `.tvpp` now in `x:/VER/40_anim/`: found in `x:/VER/60_EXPORTS/…`). The end of the sound's path is tried under each folder above the `.tvpp`, the longest first; `info` says where it was found (`resolved`, `resolved_by` in the JSON). `info`, `render --sound`, the player.
 
 ### Changed
 - `opentvp-play`: a click on the picture closes the help (F1) or the information (Ctrl+I), like Esc.
