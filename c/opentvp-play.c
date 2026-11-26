@@ -1888,6 +1888,7 @@ static void draw_info(void) {
                     L[n].colour = COL_WAIT; ROW("", fmt("%s: muted, and its file is not found", who));
                     L[n].colour = COL_DIM; ROW("", fit_path("  looked for: ", T->file));
                     if (T->nearby) { L[n].colour = COL_DIM; ROW("", fit_path("  and next to the .tvpp: ", T->nearby)); }
+                        L[n].colour = COL_DIM; ROW("", "  and by its folders, under each folder above the .tvpp");
                     continue;
                 }
                 if (T->problem[0]) {
@@ -1897,14 +1898,15 @@ static void draw_info(void) {
                         L[n].colour = COL_DIM; ROW("", fit_path("  looked for: ", mp));
                         free(mp);
                         if (T->nearby) { L[n].colour = COL_DIM; ROW("", fit_path("  and next to the .tvpp: ", T->nearby)); }
+                        L[n].colour = COL_DIM; ROW("", "  and by its folders, under each folder above the .tvpp");
                     } else {
-                        char *mp = T->used_near ? strdup(T->nearby) : sound_map_path(T->file);
+                        char *mp = T->used ? strdup(T->used) : sound_map_path(T->file);
                         L[n].colour = COL_DIM; ROW("", fit_path("  file: ", mp));
                         free(mp);
                     }
-                } else if (T->used_near) {
+                } else if (T->used) {
                     L[n].colour = COL_DIM; ROW("", fit_path(fmt("%s: not found at ", who), T->file));
-                    L[n].colour = COL_DIM; ROW("", fit_path("  found next to the .tvpp: ", T->nearby));
+                    L[n].colour = COL_DIM; ROW("", fit_path(fmt("  found %s: ", T->used_by), T->used));
                 }
             }
         }

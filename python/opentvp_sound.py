@@ -160,19 +160,19 @@ def envelope(s, fade_in, fade_out):
 def add_tracks(out, t, snd, label, mapping, log, tvpp=''):
     """Adds the unmuted tracks of snd (a clip's or the project's sound) to out, t being the time of
     each output sample on that timeline. label names the tracks in the messages. A file not found
-    (after mapping) is looked for next to the .tvpp."""
+    (after mapping) is looked for next to the .tvpp, then by its folders (opentvp_info.find_moved)."""
     for tr in snd['tracks']:
         if tr['mute']:
             continue
         who = f"{label} {tr['index']}"
         path = map_path(tr['file'], mapping)
         if not os.path.isfile(path):
-            near = ti.next_to_tvpp(tvpp, tr['file'])
-            if not (tr['file'] and os.path.isfile(near)):
-                log(f"  ⚠ {who}: file not found (nor next to the .tvpp), skipped: {path}")
+            moved, how = ti.find_moved(tvpp, tr['file'])
+            if not moved:
+                log(f"  ⚠ {who}: file not found (nor next to the .tvpp, nor by its folders), skipped: {path}")
                 continue
-            path = near
-            log(f"  {who}: file not found, using the one next to the .tvpp: {path}")
+            path = moved
+            log(f"  {who}: file not found, found {how}: {path}")
         try:
             try:
                 rate, x = read_wav(path)
