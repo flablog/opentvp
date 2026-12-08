@@ -78,7 +78,19 @@ Blending modes: 0 Color, 1 Behind, 2 Erase, 3 Shade, 4 Light, 5 Colorize, 6 Hue,
 
 ## 4. Pixels
 
-BGRA, premultiplied alpha.
+Premultiplied alpha, 8 bits per channel, in the channel order given by the clip's `DPEL` chunk:
+
+```
+u32 number of channels (4) | for each channel, in byte order: u16 id | u16 bits (8)
+ids: 1 R, 2 G, 3 B, 0x11 A
+```
+
+| `DPEL` | byte order |
+|---|---|
+| `4 · 3 8 · 2 8 · 1 8 · 0x11 8` | B G R A (corpus, most production files) |
+| `4 · 0x11 8 · 1 8 · 2 8 · 3 8` | A R G B (production files: the same pixel as a big-endian u32) |
+
+The layout applies to the DBOD and to the tiles of every image of the clip; the decoders put the bytes back in B G R A order as they unpack them. What makes TVPaint save one layout or the other (machine, version, setting) is not known yet. The corpus only has B G R A; A R G B was checked on one production shot against TVPaint's layer export, only approximately (that export came from a copy of the project resized to the camera size).
 
 **PackBits** (DBOD, tiles), row by row, on 4-byte pixels:
 - n ≥ 128: repeat the next pixel 257 − n times;
