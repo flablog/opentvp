@@ -13,8 +13,9 @@ def chunks(d, start, end):
         yield tag.decode(), i, d[i+8:i+8+size]
         i += 8 + size
 
-def unpackbits_bgra(data, width, height):
-    """PackBits on 4-byte pixels (BGRA), row by row."""
+def unpackbits_bgra(data, width, height, order=None):
+    """PackBits on 4-byte pixels, row by row; returned in B G R A order
+    (order: byte of a stored pixel holding B, G, R, A, see pixel_order)."""
     out = bytearray(); i = 0
     for _ in range(height):
         row = bytearray()
@@ -27,7 +28,36 @@ def unpackbits_bgra(data, width, height):
                 count = n + 1
                 row += data[i:i+4*count]; i += 4 * count
         out += row
-    return bytes(out), i
+    return reorder_bgra(bytes(out), order), i
+
+def pixel_order(d, start, end):
+    """DPEL chunk of a clip body: channel layout of the stored pixels.
+    u32 count, then per channel u16 id + u16 bits; ids 1 R, 2 G, 3 B, 0x11 A.
+    Seen: B G R A (most files) and A R G B.
+    Returns the byte of a stored pixel holding B, G, R, A, or None if not understood."""
+    i = d.find(b'DPEL', start, end)
+    if i < 0:
+        return (0, 1, 2, 3)                       # absent: B G R A
+    s = i + 8
+    if s + 20 > end or struct.unpack('>I', d[i+4:i+8])[0] < 20 or struct.unpack('>I', d[s:s+4])[0] != 4:
+        return None
+    order = [None] * 4
+    for k in range(4):
+        cid, bits = struct.unpack('>2H', d[s+4+4*k:s+8+4*k])
+        dst = {3: 0, 2: 1, 1: 2, 0x11: 3}.get(cid)
+        if dst is None or bits != 8 or order[dst] is not None:
+            return None
+        order[dst] = k
+    return tuple(order)
+
+def reorder_bgra(raw, order):
+    """Stored pixels -> B G R A (order: byte holding B, G, R, A)."""
+    if not order or tuple(order) == (0, 1, 2, 3):
+        return raw
+    out = bytearray(len(raw))
+    for k in range(4):
+        out[k::4] = raw[order[k]::4]
+    return bytes(out)
 
 def unpremultiply_bgra(raw):
     """Pixels are stored with premultiplied alpha: convert back to straight alpha."""
@@ -54,7 +84,8 @@ def layers(path):
     d = open(path, 'rb').read()
     res = []
     for m in re.finditer(rb'LNAM', d):
-        cur = {}
+        j = d.rfind(b'FORM', 0, m.start())         # clip body (IFF FORM) of this layer
+        cur = {'order': pixel_order(d, max(j, 0), m.start()) or (0, 1, 2, 3)}
         dk, sk = 'dbod', 'sraw'          # after LRSR: "result" series of a CTG
         for tag, off, body in chunks(d, m.start(), len(d)):
             if tag == 'ZCHK':
@@ -122,24 +153,26 @@ def layer_images(layer, width, height, result=None):
             source 1 = tile <index> of the previous image
             source 0 = tile <index> of the current image (deduplication)
     """
+    order = layer.get('order')
     use_result = layer.get('ctg') and bool(layer.get('rsraw') or layer.get('rdbod'))
     if result is not None:
         use_result = result and use_result
     if use_result:
         seq = layer.get('rsraw', [])
         if layer.get('rdbod'):
-            raw, _ = unpackbits_bgra(layer['rdbod'][0][1], width, height)
-            return _decode_chain([raw], seq, width, height)
+            raw, _ = unpackbits_bgra(layer['rdbod'][0][1], width, height, order)
+            return _decode_chain([raw], seq, width, height, order=order)
         # no DBOD: the result series starts from an empty image (not rendered)
-        return _decode_chain([bytes(width * height * 4)], seq, width, height, base=1)[1:]
-    raw, _ = unpackbits_bgra(layer['dbod'][0][1], width, height)
-    return _decode_chain([raw], layer.get('sraw', []), width, height)
+        return _decode_chain([bytes(width * height * 4)], seq, width, height, base=1, order=order)[1:]
+    raw, _ = unpackbits_bgra(layer['dbod'][0][1], width, height, order)
+    return _decode_chain([raw], layer.get('sraw', []), width, height, order=order)
 
-def _decode_chain(imgs, seq, width, height, base=0, lookup=None):
+def _decode_chain(imgs, seq, width, height, base=0, lookup=None, order=None):
     """Applies the SRAW entries of seq to the imgs list.
     base: offset between the frame index and the index in imgs (1 for a CTG
     result series that starts with a dummy empty image).
-    lookup: frame_index -> image function, for references (type 2)."""
+    lookup: frame_index -> image function, for references (type 2).
+    order: channel layout of the stored pixels (pixel_order)."""
     for _, body in seq:
         kind = struct.unpack('>I', body[:4])[0]
         if kind == 6:
@@ -174,7 +207,7 @@ def _decode_chain(imgs, seq, width, height, base=0, lookup=None):
             tw, th = prev[k][0], prev[k][1]
             size = struct.unpack('>I', body[i:i + 4])[0]; i += 4
             if size:
-                t, _ = unpackbits_bgra(body[i:i + size], tw, th); i += size
+                t, _ = unpackbits_bgra(body[i:i + size], tw, th, order); i += size
                 cur.append((tw, th, t))
             else:
                 src, idx = struct.unpack('>2I', body[i:i + 8]); i += 8

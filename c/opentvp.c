@@ -240,6 +240,7 @@ typedef struct {
     int has_dbod, has_rdbod, has_result;
     Entry dbod, rdbod;
     EntryList sraw, rsraw;
+    uint8_t order[4];       /* byte of a stored pixel holding B, G, R, A (clip's DPEL) */
 } Layer;
 
 typedef struct { double x, y, rot, zoom; } CamPt;
@@ -271,6 +272,8 @@ typedef struct {
     double prof[64][2]; int nprof;
     double blur;
     uint8_t bg1[4], bg2[4]; int has_bg;
+    uint8_t order[4];                /* byte of a stored pixel holding B, G, R, A (DPEL) */
+    int order_unknown;               /* DPEL not understood: read as BGRA */
     Sound sound;
 } Clip;
 
@@ -314,6 +317,25 @@ static char *cp1252_to_utf8(const uint8_t *p, size_t n) {
     }
     s[o] = 0;
     return s;
+}
+
+/* DPEL: channel layout of the stored pixels. u32 count, then per channel u16 id + u16 bits;
+   ids 1 R, 2 G, 3 B, 0x11 A. Seen: B G R A (most files) and A R G B. */
+static void read_pixel_order(Clip *c, const uint8_t *a, const uint8_t *b) {
+    for (int i = 0; i < 4; i++) c->order[i] = (uint8_t)i;
+    c->order_unknown = 0;
+    const uint8_t *q = memfind(a, (size_t)(b - a), "DPEL");
+    if (!q) return;                                   /* absent: B G R A */
+    const uint8_t *s = q + 8;
+    if (s + 20 > b || be32(q + 4) < 20 || be32(s) != 4) { c->order_unknown = 1; return; }
+    uint8_t ord[4]; int seen = 0;
+    for (int i = 0; i < 4; i++) {
+        unsigned id = be16(s + 4 + 4 * i), bits = be16(s + 6 + 4 * i);
+        int dst = id == 3 ? 0 : id == 2 ? 1 : id == 1 ? 2 : id == 0x11 ? 3 : -1;
+        if (dst < 0 || bits != 8 || (seen & (1 << dst))) { c->order_unknown = 1; return; }
+        ord[dst] = (uint8_t)i; seen |= 1 << dst;
+    }
+    memcpy(c->order, ord, 4);
 }
 
 static void read_layers(Clip *c, const uint8_t *a, const uint8_t *b) {
@@ -594,6 +616,8 @@ static Project load_project(const char *path) {
                 c->mark_in = kv_num(&ch, "MarkIn", 0) == 1 ? (int)kv_num(&ch, "MarkInPosition", 0) : -1;
                 c->mark_out = kv_num(&ch, "MarkOut", 0) == 1 ? (int)kv_num(&ch, "MarkOutPosition", 0) : -1;
                 read_layers(c, xa[0], xb[0]);
+                read_pixel_order(c, xa[0], xb[0]);
+                for (int i = 0; i < c->nlayers; i++) memcpy(c->layers[i].order, c->order, 4);
                 read_camera(c, xa[0], xb[0]);
                 c->sound = read_sound(xa[0], xb[0], "audio", path);
                 const uint8_t *g1 = memfind(xa[0], (size_t)(xb[0] - xa[0]), "BGP1");
@@ -710,6 +734,18 @@ static size_t unpackbits(const uint8_t *s, size_t n, uint8_t *dst, int w, int h,
     return i;
 }
 
+/* stored pixels -> B G R A, in place (order: byte holding B, G, R, A) */
+static void reorder_px(uint8_t *dst, int w, int h, size_t stride, const uint8_t *o) {
+    if (o[0] == 0 && o[1] == 1 && o[2] == 2 && o[3] == 3) return;
+    for (int y = 0; y < h; y++) {
+        uint8_t *p = dst + (size_t)y * stride;
+        for (int x = 0; x < w; x++, p += 4) {
+            uint8_t t[4] = {p[o[0]], p[o[1]], p[o[2]], p[o[3]]};
+            memcpy(p, t, 4);
+        }
+    }
+}
+
 /* content of an entry (decompressed if needed); *own is set if it must be freed */
 static const uint8_t *entry_body(const Entry *e, uint32_t *len, uint8_t **own) {
     *own = NULL;
@@ -788,6 +824,7 @@ static void apply_entry(LayerState *S, const Entry *e) {
         uint8_t *dst = S->img + ((size_t)y0 * w + x0) * 4;
         if (size) {
             unpackbits(b + i, size, dst, tw, th, (size_t)w * 4);
+            reorder_px(dst, tw, th, (size_t)w * 4, S->L->order);
             i += size;
         } else {
             uint32_t src = be32(b + i), idx = be32(b + i + 4); i += 8;
@@ -810,6 +847,7 @@ static void layer_restart(LayerState *S) {
         const uint8_t *b = entry_body(S->first, &len, &own);
         memset(S->img, 0, sz);
         unpackbits(b, len, S->img, S->w, S->h, (size_t)S->w * 4);
+        reorder_px(S->img, S->w, S->h, (size_t)S->w * 4, S->L->order);
         free(own);
     } else {
         memset(S->img, 0, sz);
@@ -1936,6 +1974,7 @@ static int export_layers(LayerOpts *o) {
     if (iw < 1) iw = 1;
     if (ih < 1) ih = 1;
     mkdir_p(o->outdir);
+    if (C->order_unknown) fprintf(stderr, "  ⚠ unknown pixel layout (DPEL chunk): read as B G R A\n");
     printf("%s — clip \"%s\" — %d layer(s) — frames %d to %d — %s%s\n", o->path, C->name, nsel, o->f0, o->f1,
            o->keyframes ? "drawings only" : "every frame", o->camera ? " — through the camera" : "");
     g_png_level = o->png_level;
@@ -2099,6 +2138,7 @@ static Clip *renderer_setup(Renderer *R, Project *P, int clip, double scale, int
     R->ow = (int)(P->out_w * R->scale + 0.5); R->oh = (int)(P->out_h * R->scale + 0.5);
     if (R->ow < 1) R->ow = 1;
     if (R->oh < 1) R->oh = 1;
+    if (C->order_unknown) fprintf(stderr, "  ⚠ unknown pixel layout (DPEL chunk): read as B G R A\n");
     R->nls = C->nlayers;
     R->ls = xcalloc(sizeof(LayerState) * (R->nls + 1));
     for (int i = 0; i < R->nls; i++) {

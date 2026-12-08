@@ -62,16 +62,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import opentvp_info as ti                                     # noqa: E402
 import opentvp_sound as ts                                    # noqa: E402
 from proto import (chunks, zchk_unwrap, unpackbits_bgra,   # noqa: E402
-                   _decode_chain, frame_sources)
+                   _decode_chain, frame_sources, pixel_order)
+
+UNKNOWN_LAYOUT = "  ⚠ unknown pixel layout (DPEL chunk): read as B G R A"
 
 
 # ---------------------------------------------------------------- reading pixels
 
 def raw_layers(d, start, end):
-    """Raw layers (pixel chunks) between start and end, in file order."""
+    """Raw layers (pixel chunks) between start and end, in file order.
+    Each carries 'order', the clip's pixel layout (None if not understood)."""
+    order = pixel_order(d, start, end)
     out = []
     for m in re.compile(rb'LNAM').finditer(d, start, end):
-        cur = {}
+        cur = {'order': order}
         dk, sk = 'dbod', 'sraw'
         for tag, off, body in chunks(d, m.start(), len(d)):
             if tag == 'ZCHK':
@@ -104,6 +108,7 @@ class LayerImages:
 
     def __init__(self, raw, w, h):
         self.w, self.h = w, h
+        self.order = raw.get('order')
         use_result = raw.get('ctg') and bool(raw.get('rsraw') or raw.get('rdbod'))
         if use_result:
             self.first = raw['rdbod'][0][1] if raw.get('rdbod') else None
@@ -128,7 +133,7 @@ class LayerImages:
         if j >= len(self.seq):
             return
         self.img = _decode_chain([self.img], [self.seq[j]], self.w, self.h,
-                                 lookup=self._lookup)[-1]
+                                 lookup=self._lookup, order=self.order)[-1]
 
     def _lookup(self, src):
         if src in self.cache:
@@ -143,7 +148,7 @@ class LayerImages:
 
     def _restart(self):
         if self.first is not None:
-            self.img, _ = unpackbits_bgra(self.first, self.w, self.h)
+            self.img, _ = unpackbits_bgra(self.first, self.w, self.h, self.order)
         else:
             self.img = bytes(self.w * self.h * 4)
             self._step(0)
@@ -243,6 +248,8 @@ class ClipRenderer:
         self.blur_samples = blur_samples
         self.N = self.clip['visible_frames']
         raws = raw_layers(self.d, a, b)
+        if pixel_order(self.d, a, b) is None:
+            print(UNKNOWN_LAYOUT, file=sys.stderr)
         self.layers = []
         for meta, raw in zip(self.clip['layers'], raws):
             if not meta['visible']:
@@ -480,6 +487,8 @@ def export_layers(a):
                       'rotation': round(c['rotation'], 5), 'zoom': round(c['zoom'], 6)})
 
     os.makedirs(a.out, exist_ok=True)
+    if pixel_order(d, cs, ce) is None:
+        print(UNKNOWN_LAYOUT, file=sys.stderr)
     cw, ch = max(1, round(pw * a.scale)), max(1, round(ph * a.scale))
     mode = 'keyframes' if a.keyframes else 'frames'
     print(f"{a.tvpp} — clip \"{clip['name']}\" — {len(sel)} layer(s) — frames {f0} to {f1} — "
