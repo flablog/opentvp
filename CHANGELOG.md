@@ -9,7 +9,7 @@ Versions follow the `VERSION` file; a release is a `vX.Y.Z` tag. Frame numbers h
 - A sound file not found at its path nor next to the `.tvpp` is looked for by its folders: when the project moved to another disk or studio with the same folders under a new root (`c:/projets/VERONESE/60_EXPORTS/…` linked, the `.tvpp` now in `x:/VER/40_anim/`: found in `x:/VER/60_EXPORTS/…`). The end of the sound's path is tried under each folder above the `.tvpp`, the longest first; `info` says where it was found (`resolved`, `resolved_by` in the JSON). `info`, `render --sound`, the player.
 
 ### Fixed
-- Files whose pixels are stored in A R G B order instead of B G R A rendered white, or nearly so: render, layer export and the player now read the clip's channel layout (`DPEL` chunk). Seen in production files (`sq040_sh010_animE`, some `decor` files); an unknown layout is read as B G R A, with a warning.
+- Files whose pixels are stored in A R G B order instead of B G R A rendered white, or nearly so: render, layer export and the player now read the clip's channel layout (`DPEL` chunk). Seen in production files; an unknown layout is read as B G R A, with a warning.
 
 ### Changed
 - `opentvp-play`: a click on the picture closes the help (F1) or the information (Ctrl+I), like Esc.
