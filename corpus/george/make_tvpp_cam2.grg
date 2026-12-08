@@ -5,7 +5,7 @@
 // A = (160,144), B = (352,144), zoom 1, sans rotation.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 // K09 : A A B  (tenue au début ?)
 Setup(base, "K09_AAB", 25)

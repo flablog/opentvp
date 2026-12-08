@@ -12,7 +12,7 @@
 // Le rendu (partie 2) est en fin de script : s'il échoue, le reste est déjà sauvé.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 // ---------- Partie 1 : projets ----------
 

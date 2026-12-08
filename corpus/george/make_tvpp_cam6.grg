@@ -5,7 +5,7 @@
 // fichier rendu n°k correspond à la frame k-1 (le n°0 est un rendu en plus).
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 Setup(base, "N010_fps24", 10, 24)
 Finish(base, "N010_fps24")

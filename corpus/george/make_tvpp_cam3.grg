@@ -7,7 +7,7 @@
 // Les cas avec marques in/out sont à la fin (syntaxe tv_MarkIn non vérifiée).
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 // M01_AABB : A A B B (= K04, avec compteur de frames)
 Setup(base, "M01_AABB", 25)

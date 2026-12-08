@@ -5,7 +5,7 @@
 // supprimer cette ligne et relancer.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 Render(base, "P1_ease_in", "easein")
 Render(base, "P2_ease_out", "easeout")

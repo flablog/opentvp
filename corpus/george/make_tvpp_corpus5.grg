@@ -7,7 +7,7 @@
 // Le dernier fichier (Z01, deux clips) est expérimental : placé en fin de script.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 // ---------- P : comportement APRÈS (le calque finit à la frame 2) ----------
 Montage(base, "P00_post_none", 0, "none", "none")

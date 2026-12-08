@@ -3,7 +3,7 @@ Project Name, Width, Height, Frame Count, Layer Count, Frame Rate, Pixel Aspect 
 "Clip_001", 512, 288, 25, 1, 24.000000, 1.000000, Progressive
 
 #Layers,"calibration"
-#Folder,"C:\projets\nebuleuse\TECH\test_tvpp\sorties9\K11_ABBB_gt.layers\[001] calibration"
+#Folder,"C:\projets\tvp_tests\TECH\test_tvpp\sorties9\K11_ABBB_gt.layers\[001] calibration"
 #Density,1.000000
 #Blending,"Color"
 #Visible,1

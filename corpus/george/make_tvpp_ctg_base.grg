@@ -9,7 +9,7 @@
 //   boîte C : en bas, avec une ouverture de 4 px dans le bord du haut
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 // ---------- C00a : lignes fixes, une image ----------
 NewProj(base, "C00a_lines_static")

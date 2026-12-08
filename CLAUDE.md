@@ -14,7 +14,8 @@ A personal project of Flavio Perez (not a Les Fées Spéciales project, see the 
 
 - C and Python outputs must stay pixel-identical (images and JSON) and print the same messages. Every change is made on both sides, or the README says which one is ahead. The player is C only.
 - Production files (sq…_sh… shots) never go into the repository. Test them with `tests/compare_render.py shot.tvpp refs_folder`.
-- George scripts: the output folder always goes through a `base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"` variable at the top, never hard-coded. Mind the pitfalls listed at the end of `docs/FORMAT.md`.
+- The repository is public: no production information in code, docs, changelog or commit messages (shot or production names, people, studio paths). Describe such cases generically ("seen in production files").
+- George scripts: the output folder always goes through a `base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"` variable at the top, never hard-coded (a placeholder: set it to the local folder before running a script). Mind the pitfalls listed at the end of `docs/FORMAT.md`.
 - The user counts frames from 1 in the TVPaint timeline; the tools count from 0, like the project settings. Say which one every time a frame number comes up.
 - Project language: English (messages, docs, comments). Corpus folder names and George scripts stay in French. The user may write in French.
 - Version: `VERSION` file at the root, injected into the binary and read by the Python. Every user-visible change gets a line under `## Unreleased` in `CHANGELOG.md`.

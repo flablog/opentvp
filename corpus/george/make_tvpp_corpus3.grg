@@ -5,7 +5,7 @@
 // Carrés d'au moins 8 px (les tracés d'un pixel ne s'impriment pas).
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 FPS = 24
 
 // ============================================================

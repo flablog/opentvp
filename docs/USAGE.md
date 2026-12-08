@@ -121,8 +121,8 @@ In the JSON, `timeline` gives, for each frame, the file to display (`null` if th
 Examples:
 
 ```
-opentvp.exe render "C:/projects/nebuleuse/sq001_sh150_colo.tvpp" "C:/renders/sh150" --prefix sh150
-opentvp.exe render "C:/projects/nebuleuse/sq001_sh140_colo.tvpp" "C:/export/sh140" --layers --keyframes
+opentvp.exe render "C:/projects/film/sq001_sh150_colo.tvpp" "C:/renders/sh150" --prefix sh150
+opentvp.exe render "C:/projects/film/sq001_sh140_colo.tvpp" "C:/export/sh140" --layers --keyframes
 ```
 
 ## What is supported

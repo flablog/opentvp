@@ -14,7 +14,7 @@
    TVPaint's AAC export starts with a 1023-sample encoder delay; the first 50 ms are skipped
    (encoder transient).
 
-The .tvpp files point to C:/projets/nebuleuse/TECH/test_tvpp/sorties18/sources_son: the test
+The .tvpp files point to C:/projets/tvp_tests/TECH/test_tvpp/sorties18/sources_son: the test
 maps that prefix to corpus/data/13_son/sources_son with --sound-map.
 """
 import glob
@@ -33,7 +33,7 @@ import opentvp_info as ti                             # noqa: E402
 import opentvp_sound as ts                            # noqa: E402
 
 DATA = os.path.join(CORPUS, 'data', '13_son')
-MAP = 'C:/projets/nebuleuse/TECH/test_tvpp/sorties18/sources_son=' + os.path.join(DATA, 'sources_son')
+MAP = 'C:/projets/tvp_tests/TECH/test_tvpp/sorties18/sources_son=' + os.path.join(DATA, 'sources_son')
 AAC_DELAY = 1023
 MAX_RMS = 0.006          # rms of (mix - TVPaint export), measured ≤ 0.0055 (B04: first tick after a cut)
 
@@ -122,11 +122,11 @@ def check_no_ffmpeg(tmp, tvpp, k):
     return 0 if ok else 1
 
 
-# the corpus links C:/projets/nebuleuse/TECH/test_tvpp/sorties18/sources_son/<file>, which may
+# the corpus links C:/projets/tvp_tests/TECH/test_tvpp/sorties18/sources_son/<file>, which may
 # exist on this machine: the copies below link Q:/studio1/... instead (same length, so the rest of
 # the file is unchanged), a path found nowhere, whose folders are rebuilt where needed
-OLD_DIR = b'C:/projets/nebuleuse/TECH/test_tvpp/sorties18'
-NEW_DIR = b'Q:/studio1/nebuleuse/TECH/test_tvpp/sorties18'
+OLD_DIR = b'C:/projets/tvp_tests/TECH/test_tvpp/sorties18'
+NEW_DIR = b'Q:/studio1/tvp_tests/TECH/test_tvpp/sorties18'
 
 
 def check_moved(tmp, tvpp, k, ref):

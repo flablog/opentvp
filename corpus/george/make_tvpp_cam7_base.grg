@@ -7,7 +7,7 @@
 // Ces deux fichiers servent de point de départ aux réglages faits à la main.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 Setup(base, "P0_base_2pts")
 tv_CameraInsertPoint 0 160 144 0 1

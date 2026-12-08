@@ -5,7 +5,7 @@
 // Programme principal d'abord, fonctions en fin de fichier.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"    // dossier de sortie
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"    // dossier de sortie
 W = 64
 H = 64
 FPS = 24

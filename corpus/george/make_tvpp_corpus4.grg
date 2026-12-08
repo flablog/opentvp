@@ -7,7 +7,7 @@
 // le même PNG répété. Si une commande d'exposition échoue, ça se verra là.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 W = 64
 H = 64
 FPS = 24

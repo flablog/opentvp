@@ -2,7 +2,7 @@
 // make_tvpp_son.grg — corpus son : pistes de clip et de projet
 //
 // Avant de lancer : générer les sons sources dans <base>/sources_son :
-//   python corpus/make_sound_sources.py C:/projets/nebuleuse/TECH/test_tvpp/sorties/sources_son
+//   python corpus/make_sound_sources.py C:/projets/tvp_tests/TECH/test_tvpp/sorties/sources_son
 //   tick_ref.wav  bip 1 kHz de 50 ms au début de chaque seconde (n + 1 impulsions à la seconde n)
 //   tone_ref.wav  440 Hz continu, demi-amplitude
 //   tick_mono.wav (44,1 kHz mono), tick_hd.wav (48 kHz 24 bits)
@@ -17,7 +17,7 @@
 //   Si l'ordre est faux, les calques « info… » le montreront : corriger Regle() et relancer.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 sons = CONCAT(base, "/sources_son")
 tick = CONCAT(sons, "/tick_ref.wav")
 tone = CONCAT(sons, "/tone_ref.wav")

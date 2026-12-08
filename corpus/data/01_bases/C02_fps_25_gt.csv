@@ -3,7 +3,7 @@ Project Name, Width, Height, Frame Count, Layer Count, Frame Rate, Pixel Aspect 
 "Clip_001", 64, 64, 1, 1, 25.000000, 1.000000, Progressive
 
 #Layers,"Anim_01"
-#Folder,"C:\projets\nebuleuse\TECH\test_tvpp\sorties2\C02_fps_25_gt.layers\[001] Anim_01"
+#Folder,"C:\projets\tvp_tests\TECH\test_tvpp\sorties2\C02_fps_25_gt.layers\[001] Anim_01"
 #Density,1.000000
 #Blending,"Color"
 #Visible,1

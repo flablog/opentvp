@@ -6,7 +6,7 @@
 // marques in/out. Rendu de 0 à 49 dans tous les cas.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 // D1 : témoin, tout dure 25 frames
 Setup(base, "D1_ref25", 25, 0, 1)

@@ -8,7 +8,7 @@
 // Nom de cas S3_102 = trois segments de longueurs 1, 0, 2.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 ppath = CONCAT(base, "/L01_camera_timing.tvpp")
 tv_ProjectNew ppath 512 288 1.0 24 "none" 0
 tv_CameraInfo 256 144

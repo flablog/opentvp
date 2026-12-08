@@ -3,7 +3,7 @@ Project Name, Width, Height, Frame Count, Layer Count, Frame Rate, Pixel Aspect 
 "Clip_001", 512, 288, 50, 2, 24.000000, 1.000000, Progressive
 
 #Layers,"calibration","compteur"
-#Folder,"C:\projets\nebuleuse\TECH\test_tvpp\sorties13\D4_marks0_24_gt.layers\[001] calibration","C:\projets\nebuleuse\TECH\test_tvpp\sorties13\D4_marks0_24_gt.layers\[002] compteur"
+#Folder,"C:\projets\tvp_tests\TECH\test_tvpp\sorties13\D4_marks0_24_gt.layers\[001] calibration","C:\projets\tvp_tests\TECH\test_tvpp\sorties13\D4_marks0_24_gt.layers\[002] compteur"
 #Density,1.000000,1.000000
 #Blending,"Color", "Color"
 #Visible,1, 1

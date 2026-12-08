@@ -6,7 +6,7 @@
 // pour voir le remplissage CTG tel que TVPaint le calcule.
 // ============================================================
 
-base = "C:/projets/nebuleuse/TECH/test_tvpp/sorties"
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
 
 // ---------- Partie 1 : structure CSV ----------
 GroundTruth(base, "C01_ctg_one")

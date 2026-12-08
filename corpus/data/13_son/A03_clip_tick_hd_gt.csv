@@ -3,7 +3,7 @@ Project Name, Width, Height, Frame Count, Layer Count, Frame Rate, Pixel Aspect 
 "Clip_001", 64, 64, 96, 3, 24.000000, 1.000000, Progressive
 
 #Layers,"Anim_01","duree","info"
-#Folder,"C:\projets\nebuleuse\TECH\test_tvpp\sorties18\A03_clip_tick_hd_gt.layers\[001] Anim_01","C:\projets\nebuleuse\TECH\test_tvpp\sorties18\A03_clip_tick_hd_gt.layers\[002] duree","C:\projets\nebuleuse\TECH\test_tvpp\sorties18\A03_clip_tick_hd_gt.layers\[003] info"
+#Folder,"C:\projets\tvp_tests\TECH\test_tvpp\sorties18\A03_clip_tick_hd_gt.layers\[001] Anim_01","C:\projets\tvp_tests\TECH\test_tvpp\sorties18\A03_clip_tick_hd_gt.layers\[002] duree","C:\projets\tvp_tests\TECH\test_tvpp\sorties18\A03_clip_tick_hd_gt.layers\[003] info"
 #Density,1.000000,1.000000,1.000000
 #Blending,"Color", "Color", "Color"
 #Visible,1, 1, 1
