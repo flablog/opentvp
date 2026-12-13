@@ -1,6 +1,7 @@
 # Tests on every push to main and on merge requests.
 # Pushing a vX.Y.Z tag (matching the VERSION file) builds every platform and publishes a release
 # whose zips are stored in the project's generic package registry.
+# The Mac binary built here is not signed: signing and notarization run on GitHub only (c/sign_macos.sh).
 
 stages: [test, build, release]
 

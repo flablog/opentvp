@@ -1,12 +1,15 @@
 # GitHub counterpart of .gitlab-ci.yml (each platform ignores the other's file).
 # Runs only when a vX.Y.Z tag (matching the VERSION file) is pushed: tests, then builds
-# every platform and publishes a GitHub release with the zips attached.
+# every platform, signs and notarizes the Mac binary, and publishes a GitHub release with the zips attached.
+# Started by hand (Actions tab, or: gh workflow run release --ref <branch>), it does the same
+# without publishing: the zips are kept as the run's artifact, to test signing before a release.
 
 name: release
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 jobs:
   tests:
@@ -23,7 +26,8 @@ jobs:
 
   release:
     needs: tests
-    runs-on: ubuntu-latest
+    # macOS for codesign and notarytool; the other platforms are cross-compiled by zig as before
+    runs-on: macos-latest
     permissions:
       contents: write
     steps:
@@ -34,15 +38,32 @@ jobs:
           cache: pip
           cache-dependency-path: python/requirements.txt
       - name: Tag matches VERSION
+        if: github.event_name == 'push'
         run: test "v$(cat VERSION)" = "${{ github.ref_name }}"
       - run: pip install -r python/requirements.txt ziglang==0.17.0
       - run: ./c/build.sh all
+      - name: Sign and notarize the Mac binary
+        run: ./c/sign_macos.sh
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       - run: ./c/package.sh
+      - name: Zips kept with the run (manual run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*.zip
       - name: Release notes from CHANGELOG.md
+        if: github.event_name == 'push'
         run: |
           awk -v v="$(cat VERSION)" '/^## /{p = index($0, "## " v " ") == 1; next} p' CHANGELOG.md > notes.md
           test -s notes.md
       - uses: softprops/action-gh-release@v2
+        if: github.event_name == 'push'
         with:
           name: opentvp ${{ github.ref_name }}
           body_path: notes.md

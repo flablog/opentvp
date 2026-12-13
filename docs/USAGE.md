@@ -5,14 +5,14 @@ A single executable, no installation, no dependencies (≈ 220 KB). A separate p
 
 ### First run on a Mac
 
-The binary is not signed with an Apple developer account, so macOS blocks it the first time. In the Terminal, once:
+The binary is signed and notarized by Apple: macOS runs it without a warning (it checks it online the first time). In the Terminal:
 
 ```
 cd path/to/opentvp
-xattr -d com.apple.quarantine opentvp-macos
-chmod +x opentvp-macos
 ./opentvp-macos info file.tvpp
 ```
+
+Releases up to 0.6.0 were not signed: for those, run `xattr -d com.apple.quarantine opentvp-macos` once first.
 
 ## Commands
 

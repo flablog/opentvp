@@ -2,6 +2,11 @@
 
 Versions follow the `VERSION` file; a release is a `vX.Y.Z` tag. Frame numbers here count from 0, like the project settings (the TVPaint timeline shows +1).
 
+## Unreleased
+
+### Changed
+- The Mac binary (`opentvp-macos`) is signed with a Developer ID and notarized by Apple: macOS no longer blocks it on first run, the `xattr -d com.apple.quarantine` step is gone.
+
 ## 0.6.0 — 2026-12-08
 
 ### Added
