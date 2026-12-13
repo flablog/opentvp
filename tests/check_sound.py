@@ -132,7 +132,7 @@ NEW_DIR = b'Q:/studio1/tvp_tests/TECH/test_tvpp/sorties18'
 def check_moved(tmp, tvpp, k, ref):
     """Sound files linked with a path that does not exist here (no --sound-map):
     next to: the file next to the .tvpp is used; moved: the project moved under another root with
-    the same folders (VER/40_anim/<file>.tvpp, VER/sorties18/sources_son/<sound>) is found by its
+    the same folders (FILM/anim/<file>.tvpp, FILM/sorties18/sources_son/<sound>) is found by its
     folders; alone: reported. Same WAV as with --sound-map, same messages in C and Python."""
     fails = 0
     sources = [os.path.basename(t['file']) for t in ti.read_tvpp(tvpp)['clips'][k - 1]['sound']['tracks']]
@@ -141,11 +141,11 @@ def check_moved(tmp, tvpp, k, ref):
     for case, expect in (('next to', 'found next to the .tvpp'), ('moved', 'found by its folders'),
                          ('alone', '(nor next to the .tvpp, nor by its folders)')):
         base = os.path.join(tmp, 'moved_' + case.replace(' ', '_'))
-        d = os.path.join(base, 'VER', '40_anim') if case == 'moved' else base
+        d = os.path.join(base, 'FILM', 'anim') if case == 'moved' else base
         os.makedirs(d)
         f = os.path.join(d, os.path.basename(tvpp))
         open(f, 'wb').write(data.replace(OLD_DIR, NEW_DIR))
-        snd = {'next to': d, 'moved': os.path.join(base, 'VER', 'sorties18', 'sources_son'), 'alone': None}[case]
+        snd = {'next to': d, 'moved': os.path.join(base, 'FILM', 'sorties18', 'sources_son'), 'alone': None}[case]
         if snd:
             os.makedirs(snd, exist_ok=True)
             for name in sources:
