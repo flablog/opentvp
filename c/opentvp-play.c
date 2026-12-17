@@ -1857,7 +1857,7 @@ static void draw_info(void) {
     int unsup = 0;
     for (int l = 0; l < C->nlayers; l++) {
         int b = C->layers[l].blend;
-        if (C->layers[l].visible && !(b == 0 || b == 1 || b == 2 || b == 7 || b == 9 || b == 10 || b == 11 || b == 12 || b == 15 || b == 17 || b == 25 || b == 26)) unsup++;
+        if (C->layers[l].visible && !(b == 0 || b == 1 || b == 2 || b == 3 || b == 7 || b == 9 || b == 10 || b == 11 || b == 12 || b == 15 || b == 17 || b == 25 || b == 26)) unsup++;
     }
     if (unsup) { L[n].colour = COL_WAIT; ROW("Warning", fmt("%d layer(s) with a blending mode played as Color", unsup)); }
     {

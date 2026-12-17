@@ -27,7 +27,7 @@ A personal project of Flavio Perez (not a Les Fées Spéciales project, see the 
 
 - Resampling when the camera frame rate ≠ the project frame rate (cause of the errors in `baseline_camera.json`).
 - Residual camera model error (≤ 0.7 % of the movement).
-- Validation of blending modes other than Color; unsupported modes (Shade, Light, Hue, Colorize, SoftLight…).
+- Validation of blending modes other than Color; unsupported modes (Light, Hue, Colorize, SoftLight…).
 - TVPaint 12: regenerate the corpus with the same scripts and compare.
 - Sound (`docs/FORMAT.md` §8): info and WAV export done. Player: plays each clip's mix, project tracks included (audio thread, cued on the displayed frame). Export: project tracks left out like TVPaint's clip export, unless `--project-sound`. Fades measured both ways (B05). Project timeline measured (D02C / D02D: visible clips end to end, hidden ones left out). WAV read directly, any other format through an external ffmpeg (optional, never linked); TVPaint's own handling of compressed sources (encoder delay, MOV edit lists) not measured yet: ffmpeg trims them.
 - Reference and folder layers: not studied.

@@ -42,7 +42,7 @@ What the render does (TVPaint 11.7, established on the corpus):
   * CTG layers: fill stored by TVPaint;
   * camera: output size, position, zoom, rotation, speed profile,
     motion blur;
-  * blending modes: Color (normal) validated; Multiply, Screen, Add, Overlay,
+  * blending modes: Color (normal) and Shade validated; Multiply, Screen, Add, Overlay,
     Darken, Lighten, Difference, Behind, Erase implemented but not yet
     validated against TVPaint; other modes are rendered as normal (warning).
 """
@@ -202,6 +202,8 @@ def blend(dst, src, mode):
         return dst + src * (1 - da)
     if mode == 'Erase':
         return dst * (1 - sa)
+    if mode == 'Shade':   # subtracts the layer's alpha, colour ignored
+        return np.concatenate([np.maximum(dst[..., :3] - sa * da, 0), da], axis=-1)
     # separable modes (W3C formulas), on non-premultiplied colours
     eps = 1e-6
     Cs = np.where(sa > eps, src[..., :3] / np.maximum(sa, eps), 0)
@@ -227,7 +229,7 @@ def blend(dst, src, mode):
     return np.concatenate([out_c, out_a], axis=-1)
 
 
-SUPPORTED = {'Color', 'Behind', 'Erase', 'Multiply', 'Screen', 'Add',
+SUPPORTED = {'Color', 'Behind', 'Erase', 'Shade', 'Multiply', 'Screen', 'Add',
              'Darken', 'Lighten', 'Difference', 'Overlay'}
 
 
@@ -261,7 +263,7 @@ class ClipRenderer:
                 'meta': meta,
                 'images': LayerImages(raw, self.pw, self.ph),
                 'src': frame_sources(raw, max(self.N, 1)),
-                'opacity': meta['density'] / 100.0,
+                'opacity': raw['lrhd'][19] / 255.0,   # raw byte, like the C (density is rounded to the percent)
             })
         cam = self.clip.get('camera')
         self.cam_points = cam['points'] if cam and cam['points'] else None

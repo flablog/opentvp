@@ -939,6 +939,10 @@ static inline void blend_px(float *dst, const float *src, int mode) {
     }
     if (mode == 1) { for (int i = 0; i < 4; i++) dst[i] = dst[i] + src[i] * (1 - da); return; }   /* Behind */
     if (mode == 2) { for (int i = 0; i < 4; i++) dst[i] = dst[i] * (1 - sa); return; }          /* Erase */
+    if (mode == 3) {                     /* Shade: subtracts the layer's alpha, colour ignored */
+        for (int i = 0; i < 3; i++) { float v = dst[i] - sa * da; dst[i] = v < 0 ? 0 : v; }
+        return;
+    }
     float Cs[3], Cb[3], B[3];
     for (int i = 0; i < 3; i++) {
         Cs[i] = sa > 1e-6f ? src[i] / sa : 0;
@@ -2145,7 +2149,7 @@ static Clip *renderer_setup(Renderer *R, Project *P, int clip, double scale, int
         layer_init(&R->ls[i], &C->layers[i], P->width, P->height);
         const Layer *L = &C->layers[i];
         int b = L->blend;
-        if (L->visible && !(b == 0 || b == 1 || b == 2 || b == 7 || b == 9 || b == 10 || b == 11 || b == 12 || b == 15 || b == 17 || b == 25 || b == 26))
+        if (L->visible && !(b == 0 || b == 1 || b == 2 || b == 3 || b == 7 || b == 9 || b == 10 || b == 11 || b == 12 || b == 15 || b == 17 || b == 25 || b == 26))
             fprintf(stderr, "  ⚠ layer \"%s\": unsupported mode %s, rendered as normal\n", L->name, blend_name(b));
     }
     return C;
