@@ -158,7 +158,7 @@ The output size is `Camera.Width × Camera.Height`. A zoom > 1 shows a larger ar
 
 - In/out marks limit the rendered frames (inclusive).
 - Background: `BGP1` on the canvas, black outside. If `BGP2` differs from `BGP1`, it is a checkerboard: the render uses `BGP1` and prints a warning.
-- Visible layers, bottom to top, with their opacity and blending mode. Color is validated; Behind, Erase, Multiply, Screen, Add, Darken, Lighten, Difference and Overlay are implemented with the W3C formulas, but not yet validated against TVPaint.
+- Visible layers, bottom to top, with their opacity (raw byte / 255, not the rounded percent) and blending mode. Color is validated; Shade too (measured on a production frame, mean error 0.5/255): it ignores the layer's colour and subtracts its alpha (× opacity) from each channel below, clamped at 0, alpha below unchanged (premultiplied: `c − a_src × a_dst`). Behind, Erase, Multiply, Screen, Add, Darken, Lighten, Difference and Overlay are implemented with the W3C formulas, but not yet validated against TVPaint.
 - Resampling: bilinear, like Pillow, on premultiplied pixels.
 - Straight alpha for export: rounding `(c × 510 + a) / (2a)`, identical to TVPaint's PNG export.
 

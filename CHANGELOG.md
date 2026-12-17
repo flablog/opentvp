@@ -2,6 +2,14 @@
 
 Versions follow the `VERSION` file; a release is a `vX.Y.Z` tag. Frame numbers here count from 0, like the project settings (the TVPaint timeline shows +1).
 
+## Unreleased
+
+### Added
+- Shade blending mode: the layer darkens what is below by its alpha × opacity, its colour ignored, like TVPaint (measured on a production frame: mean error 0.5/255). It was rendered as Color, with a warning. Render and player.
+
+### Fixed
+- Python render: layer opacity read from the file's byte (/255) instead of the rounded percent shown by `info`, like the C; renders of layers whose opacity is not a whole percent were off by up to one level.
+
 ## 0.6.1 — 2026-12-13
 
 ### Changed

@@ -130,7 +130,7 @@ opentvp.exe render "C:/projects/film/sq001_sh140_colo.tvpp" "C:/export/sh140" --
 - TVPaint 11 files (tested on 11.7.6), including compressed production files.
 - Image, anim and CTG layers (the computed fill is read back, not recomputed).
 - Exposure, holds, reused frames, pre/post behaviours (repeat, ping-pong, hold).
-- Visibility, opacity, blending modes Color (Normal), Behind, Erase, Multiply, Screen, Add, Darken, Lighten, Difference, Overlay.
+- Visibility, opacity, blending modes Color (Normal), Behind, Erase, Shade, Multiply, Screen, Add, Darken, Lighten, Difference, Overlay.
 - Camera: points, zoom, rotation, speed profile (Linear, Curve, Polynomial), motion blur.
 - In/out marks, camera output resolution and frame rate.
 
@@ -150,7 +150,7 @@ opentvp.exe render "C:/projects/film/sq001_sh140_colo.tvpp" "C:/export/sh140" --
 
 ## Known limitations
 
-- Unsupported blending modes (Shade, Light, Hue, Colorize, Soft Light…): rendered as Color (Normal), with a warning.
+- Unsupported blending modes (Light, Hue, Colorize, Soft Light…): rendered as Color (Normal), with a warning.
 - If the camera frame rate differs from the project's, TVPaint resamples; opentvp renders at the project frame rate (warning in `info`).
 - Checkerboard background (two colours): rendered on the first colour.
 - Not tested yet: TVPaint 12 files, sound / reference / folder layers.
