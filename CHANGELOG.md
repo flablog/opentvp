@@ -2,7 +2,7 @@
 
 Versions follow the `VERSION` file; a release is a `vX.Y.Z` tag. Frame numbers here count from 0, like the project settings (the TVPaint timeline shows +1).
 
-## Unreleased
+## 0.7.0 — 2026-12-17
 
 ### Added
 - Shade blending mode: the layer darkens what is below by its alpha × opacity, its colour ignored, like TVPaint (measured on a production frame: mean error 0.5/255). It was rendered as Color, with a warning. Render and player.
