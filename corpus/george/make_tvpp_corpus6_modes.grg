@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: CC0-1.0
+// ============================================================
+// make_tvpp_corpus6_modes.grg — mesure des modes de fusion
+// Images a copier d'abord dans le dossier "base" : modes/modes_haut.png
+// et modes/modes_bas.png (1024x1024). Bandes horizontales sur bandes
+// verticales : toutes les paires de couleurs, la derniere bande vide.
+// Moitie basse du haut : alpha 100 ; moitie droite du bas : alpha 128.
+// Rien n'est peint par le script (tv_RectFill n'a rien peint ici, cause non etablie).
+// Pour chaque mode : un .tvpp (donne le numero du mode), un rendu a
+// 100 % (_plein_) et un rendu a 50 % (_demi_).
+// Noms sans chiffres : TVPaint les remplace par le numero d'image.
+// ============================================================
+
+// A REGLER : dossier de sortie (il doit exister, sans chiffre dans le nom)
+base = "C:/projets/tvp_tests/TECH/test_tvpp/sorties"
+
+chemin = CONCAT(base, "/Modes_base.tvpp")
+tv_ProjectNew chemin 1024 1024 1.0 24 "none" 0
+tv_CameraInfo 1024 1024
+
+chemin = CONCAT(base, "/modes_bas.png")
+tv_LoadSequence chemin
+tv_LayerCurrentID
+bas = result
+tv_LayerRename bas "bas"
+
+chemin = CONCAT(base, "/modes_haut.png")
+tv_LoadSequence chemin
+tv_LayerCurrentID
+haut = result
+tv_LayerRename haut "haut"
+tv_LayerSet haut
+tv_LayerMove 0
+
+tv_Warn "Controle : damier colore visible, et calque haut au-dessus du calque bas. Sinon arreter."
+
+// ---------- mesures ----------
+MesureMode(base, "Color", "Color", haut)
+MesureMode(base, "Behind", "Behind", haut)
+MesureMode(base, "Erase", "Erase", haut)
+MesureMode(base, "Shade", "Shade", haut)
+MesureMode(base, "Light", "Light", haut)
+MesureMode(base, "Colorize", "Colorize", haut)
+MesureMode(base, "Hue", "Hue", haut)
+MesureMode(base, "Saturation", "Saturation", haut)
+MesureMode(base, "Value", "Value", haut)
+MesureMode(base, "Add", "Add", haut)
+MesureMode(base, "Sub", "Sub", haut)
+MesureMode(base, "Multiply", "Multiply", haut)
+MesureMode(base, "Screen", "Screen", haut)
+MesureMode(base, "Replace", "Replace", haut)
+MesureMode(base, "Copy", "Copy", haut)
+MesureMode(base, "Difference", "Difference", haut)
+MesureMode(base, "Divide", "Divide", haut)
+MesureMode(base, "Overlay", "Overlay", haut)
+MesureMode(base, "LightBis", "Light2", haut)
+MesureMode(base, "ShadeBis", "Shade2", haut)
+MesureMode(base, "HardLight", "HardLight", haut)
+MesureMode(base, "SoftLight", "SoftLight", haut)
+MesureMode(base, "GrainExtract", "GrainExtract", haut)
+MesureMode(base, "GrainMerge", "GrainMerge", haut)
+MesureMode(base, "SubBis", "Sub2", haut)
+MesureMode(base, "Darken", "Darken", haut)
+MesureMode(base, "Lighten", "Lighten", haut)
+MesureMode(base, "OverlayBis", "Overlay2", haut)
+// Alpha Diff : nom George inconnu, on essaie ; le .tvpp dira ce qui a pris
+MesureMode(base, "AlphaDiffA", "AlphaDiff", haut)
+MesureMode(base, "AlphaDiffB", "Alpha Diff", haut)
+MesureMode(base, "AlphaDiffC", "Alpha_Diff", haut)
+MesureMode(base, "AlphaDiffD", "DiffAlpha", haut)
+tv_ProjectClose
+
+tv_Warn "Mesure des modes terminee"
+
+// ============================================================
+// FONCTIONS
+// ============================================================
+
+FUNCTION MesureMode(pbase, tag, nmode, lid)
+	LOCAL racine chemin
+	racine = CONCAT(pbase, "/Mode_")
+	racine = CONCAT(racine, tag)
+	tv_LayerSet lid
+	// un nom inconnu est ignore : repartir de Color
+	tv_LayerBlendingMode lid "Color"
+	tv_LayerBlendingMode lid nmode
+	tv_LayerDensity 100
+	chemin = CONCAT(racine, "_plein_0000.png")
+	tv_ProjectSaveSequence chemin "camera" 0 0
+	tv_LayerDensity 50
+	chemin = CONCAT(racine, "_demi_0000.png")
+	tv_ProjectSaveSequence chemin "camera" 0 0
+	chemin = CONCAT(racine, ".tvpp")
+	tv_SaveProject chemin
+END

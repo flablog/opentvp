@@ -74,7 +74,7 @@ Blocks are 64 KB. Once decompressed, you get the complete inner chunk (tag + siz
 
 Behaviours: 0 none, 1 repeat, 2 ping-pong, 3 hold. Repeat and ping-pong are anchored at the start of the layer, backwards as well.
 
-Blending modes: 0 Color, 1 Behind, 2 Erase, 3 Shade, 4 Light, 5 Colorize, 6 Hue, 7 Add, 8 Sub, 9 Multiply, 10 Screen, 11 Replace, 12 Copy, 15 Difference, 16 Divide, 17 Overlay, 18 Light2, 19 Shade2, 20 HardLight, 21 SoftLight, 22 GrainExtract, 23 GrainMerge, 24 Sub2, 25 Darken, 26 Lighten, 27 Value, 28 Saturation.
+Blending modes: 0 Color, 1 Behind, 2 Erase, 3 Shade, 4 Light, 5 Colorize, 6 Hue, 7 Add, 8 Sub, 9 Multiply, 10 Screen, 11 Replace, 12 Copy, 15 Difference, 16 Divide, 17 Overlay, 18 Light2, 19 Shade2, 20 HardLight, 21 SoftLight, 22 GrainExtract, 23 GrainMerge, 24 Sub2, 25 Darken, 26 Lighten, 27 Value, 28 Saturation, 29 Overlay2, 30 AlphaDiff. 13 and 14: never seen.
 
 ## 4. Pixels
 
@@ -158,7 +158,41 @@ The output size is `Camera.Width × Camera.Height`. A zoom > 1 shows a larger ar
 
 - In/out marks limit the rendered frames (inclusive).
 - Background: `BGP1` on the canvas, black outside. If `BGP2` differs from `BGP1`, it is a checkerboard: the render uses `BGP1` and prints a warning.
-- Visible layers, bottom to top, with their opacity (raw byte / 255, not the rounded percent) and blending mode. Color is validated; Shade too (measured on a production frame, mean error 0.5/255): it ignores the layer's colour and subtracts its alpha (× opacity) from each channel below, clamped at 0, alpha below unchanged (premultiplied: `c − a_src × a_dst`). Behind, Erase, Multiply, Screen, Add, Darken, Lighten, Difference and Overlay are implemented with the W3C formulas, but not yet validated against TVPaint.
+- Visible layers, bottom to top, with their opacity (raw byte / 255, not the rounded percent) and blending mode. They blend **into the project background**, not into a transparent image covered by the background at the end: it matters for every mode but Color.
+
+Blending modes, measured on TVPaint's renders (`corpus/data/14_modes_fusion`, every pair of 31 colours, opaque and semi-transparent, at 100 and 50 %: at most 4/255 off, checked by `tests/check_blend.py`). `b`: colour below, `s`: straight colour of the layer, `a`: its alpha, `o`: its opacity, `A = a × o`, values 0–1 clamped. Most modes give `(1 − A) b + A B`:
+
+| mode (French menu) | `B` |
+|---|---|
+| Color (Couleur), AlphaDiff (Alpha Diff) | `s` |
+| Multiply (Multiplier) | `s b` |
+| Darken / Lighten (Assombrir / Eclaircir seulement) | `min(s, b)` / `max(s, b)` |
+| Difference (Différence) | `abs(s − b)` |
+| Divide (Diviser) | `256 b / (255 s + 1)` |
+| Overlay (Superposer), SoftLight (Lumière Douce) | `b (b + 2 s (1 − b))`: the same formula for both |
+| Overlay2 (Superposer2) | `2 s b` if `b ≤ 0.5`, else `1 − 2 (1 − s)(1 − b)` (the usual Overlay) |
+| HardLight (Lumière Vive) | same, testing `s ≤ 0.5` |
+| Light2 (Retenir) / Shade2 (Brûler) | dodge `256 b / (256 − 255 s)` / burn `1 − 256 (1 − b) / (255 s + 1)` |
+| GrainExtract / GrainMerge (Extraire / Fusionner les Grains) | `b − s + 128/255` / `b + s − 128/255` |
+| Sub2 (Soustraire2) | `b − s a` |
+| Hue (Teinter) / Value (Valeur) | `b` with the hue / value of `s` (HSV) |
+| Saturation (Saturer2) | `b` with the saturation of `s` (HSV); a grey `b` is unchanged |
+| Colorize (Coloriser) | `b` with the hue and saturation of `s` (HSL) |
+
+The others:
+
+| mode | result |
+|---|---|
+| Shade (Assombrir) / Light (Eclaircir) | `b − A` / `b + A`: the layer's colour is ignored |
+| Add (Ajouter) | `b + A s` |
+| Sub (Soustraire) | `b − A (1 − s)` |
+| Screen (Ecran) | `1 − (1 − b)(1 − A² s)`: the alpha counts twice |
+| Behind (Derrière) | only shows where what is below is transparent: never over the background |
+| Erase (Gomme) | `(1 − A) b + A × background` |
+| Replace (Remplacer) | Color at 100 %; below, Color with an alpha of `a² o` |
+| Copy (Substituer) | replaces the pixel, alpha included (premultiplied: `(1 − o) below + o layer`). It leaves holes in the background; TVPaint's PNG keeps them transparent, our RGB render shows the background |
+
+With `--bg transparent` the same formulas apply to the part that is covered below; that case is not compared with TVPaint.
 - Resampling: bilinear, like Pillow, on premultiplied pixels.
 - Straight alpha for export: rounding `(c × 510 + a) / (2a)`, identical to TVPaint's PNG export.
 
@@ -170,7 +204,8 @@ The output size is `Camera.Width × Camera.Height`. A zoom > 1 shows a larger ar
 - Function arguments are split at commas, even inside quotes. `tv_WriteProjectString` fails with spaces or commas.
 - `tv_LayerCreate` creates an image layer below the current layer (`tv_LayerAnim lid` turns it into an anim layer).
 - Save with `tv_SaveProject`. To commit the last stroke: `tv_UpdateUndo`, then create and delete a temporary layer.
-- A one-pixel `RectFill` draws nothing. `tv_LayerBlendingMode lid "Mode"` (without the id, the command is ignored).
+- A one-pixel `RectFill` draws nothing; on one machine `tv_RectFill` drew nothing at all (cause unknown): loading a ready-made PNG with `tv_LoadSequence` worked there, the new layer is the current one.
+- `tv_LayerBlendingMode lid "Mode"` (without the id, the command is ignored).
 - `tv_ProjectSaveSequence path "camera" start end` renders through the camera. TVPaint replaces digits in the file name with the frame number: use names without digits.
 - `tv_CameraInsertPoint idx x y angle scale`. `tv_CameraInterpolation u` returns "x y angle scale" (use `PARSE result a b c d`).
 - `tv_MarkIn n "set"`, `tv_MarkOut n "set"`, `tv_LayerDisplay lid "off"`, `tv_LayerLock lid "on"`, `tv_LayerPreBehavior` / `tv_LayerPostBehavior lid "repeat|pingpong|hold|none"`.

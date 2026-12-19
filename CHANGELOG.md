@@ -2,6 +2,18 @@
 
 Versions follow the `VERSION` file; a release is a `vX.Y.Z` tag. Frame numbers here count from 0, like the project settings (the TVPaint timeline shows +1).
 
+## Unreleased
+
+### Added
+- Every blending mode of TVPaint 11 is rendered (render and player): Light, Colorize, Hue, Saturation, Value, Sub, Sub2, Divide, Light2, Shade2, HardLight, SoftLight, GrainExtract, GrainMerge, and two modes that had no name, Overlay2 (29) and AlphaDiff (30). Formulas measured on TVPaint's own renders, at most 4/255 off.
+
+### Fixed
+- Overlay rendered with another formula (the one of Overlay2); Screen, Add, Replace and Copy were wrong on semi-transparent pixels or below 100 % opacity.
+- The layers blend into the project background, like TVPaint, instead of being laid on it at the end: modes other than Color were wrong where nothing covers the background. Erase uncovers the background.
+
+### Changed
+- An unknown blending mode is shown as `unknown (number)` by the C too, instead of `?`.
+
 ## 0.7.0 — 2026-12-17
 
 ### Added
