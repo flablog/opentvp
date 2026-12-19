@@ -2,7 +2,7 @@
 
 Versions follow the `VERSION` file; a release is a `vX.Y.Z` tag. Frame numbers here count from 0, like the project settings (the TVPaint timeline shows +1).
 
-## Unreleased
+## 0.8.0 — 2026-12-19
 
 ### Added
 - Every blending mode of TVPaint 11 is rendered (render and player): Light, Colorize, Hue, Saturation, Value, Sub, Sub2, Divide, Light2, Shade2, HardLight, SoftLight, GrainExtract, GrainMerge, and two modes that had no name, Overlay2 (29) and AlphaDiff (30). Formulas measured on TVPaint's own renders, at most 4/255 off.
