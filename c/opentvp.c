@@ -289,9 +289,16 @@ typedef struct {
 
 static const char *BLEND_NAMES[] = {
     "Color", "Behind", "Erase", "Shade", "Light", "Colorize", "Hue", "Add", "Sub", "Multiply",
-    "Screen", "Replace", "Copy", "?13", "?14", "Difference", "Divide", "Overlay", "Light2", "Shade2",
-    "HardLight", "SoftLight", "GrainExtract", "GrainMerge", "Sub2", "Darken", "Lighten", "Value", "Saturation"};
-static const char *blend_name(int b) { return (b >= 0 && b <= 28) ? BLEND_NAMES[b] : "?"; }
+    "Screen", "Replace", "Copy", NULL, NULL, "Difference", "Divide", "Overlay", "Light2", "Shade2",
+    "HardLight", "SoftLight", "GrainExtract", "GrainMerge", "Sub2", "Darken", "Lighten", "Value", "Saturation",
+    "Overlay2", "AlphaDiff"};
+static int blend_supported(int b) { return b >= 0 && b <= 30 && BLEND_NAMES[b]; }
+static const char *blend_name(int b) {
+    static char s[32];
+    if (blend_supported(b)) return BLEND_NAMES[b];
+    snprintf(s, sizeof s, "unknown (%u)", (unsigned)b);
+    return s;
+}
 static const char *BEHAV[] = {"none", "repeat", "pingpong", "hold"};
 
 /* ------------------------------------------------------------------ reading layers */
@@ -896,6 +903,7 @@ typedef struct {
     int ow, oh; double scale;
     int blur_samples;
     int canvas;                /* the whole canvas, without the camera (player only) */
+    int has_bg; float bg[3];   /* the layers blend into the project background, like TVPaint */
 } Renderer;
 
 typedef struct {
@@ -931,39 +939,111 @@ static inline int bilinear(const uint8_t *img, int w, int h, double xin, double 
     return 1;
 }
 
-static inline void blend_px(float *dst, const float *src, int mode) {
+static inline float clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+static inline float max3(const float *c) { float m = c[0] > c[1] ? c[0] : c[1]; return m > c[2] ? m : c[2]; }
+static inline float min3(const float *c) { float m = c[0] < c[1] ? c[0] : c[1]; return m < c[2] ? m : c[2]; }
+
+/* pure colour of c's hue (one channel at 0, one at 1); red when c is grey */
+static inline void pure_hue(const float *c, float out[3]) {
+    float mx = max3(c), d = mx - min3(c), h = 0;
+    if (d > 0) {
+        if (mx == c[0]) { h = (c[1] - c[2]) / d; if (h < 0) h = h + 6; }
+        else if (mx == c[1]) h = (c[2] - c[0]) / d + 2;
+        else h = (c[0] - c[1]) / d + 4;
+    }
+    out[0] = clamp01(fabsf(h - 3) - 1);
+    out[1] = clamp01(2 - fabsf(h - 2));
+    out[2] = clamp01(2 - fabsf(h - 4));
+}
+
+/* Blends src (premultiplied, opacity op included) into dst (premultiplied).
+ * Formulas measured on TVPaint's renders: docs/FORMAT.md section 6; same operations, in
+ * the same order, as blend() in python/opentvp_render.py. bg: project background, or NULL. */
+static inline void blend_px(float *dst, const float *src, int mode, float op, const float *bg) {
     float sa = src[3], da = dst[3];
-    if (mode == 0 || mode == 11 || mode == 12) {             /* Color (normal) */
-        for (int i = 0; i < 4; i++) dst[i] = src[i] + dst[i] * (1 - sa);
+    if (mode == 12) {                                        /* Copy: alpha included */
+        for (int i = 0; i < 4; i++) dst[i] = dst[i] * (1 - op) + src[i];
         return;
     }
+    if (mode == 0 || mode == 30 || (mode == 11 && op >= 1) || mode < 0 || mode > 30 || mode == 13 || mode == 14) {
+        for (int i = 0; i < 4; i++) dst[i] = src[i] + dst[i] * (1 - sa);       /* Color (normal), AlphaDiff */
+        return;
+    }
+    if (sa <= 0) return;
     if (mode == 1) { for (int i = 0; i < 4; i++) dst[i] = dst[i] + src[i] * (1 - da); return; }   /* Behind */
-    if (mode == 2) { for (int i = 0; i < 4; i++) dst[i] = dst[i] * (1 - sa); return; }          /* Erase */
-    if (mode == 3) {                     /* Shade: subtracts the layer's alpha, colour ignored */
-        for (int i = 0; i < 3; i++) { float v = dst[i] - sa * da; dst[i] = v < 0 ? 0 : v; }
+    if (mode == 2) {                                         /* Erase: uncovers the background */
+        if (bg) for (int i = 0; i < 3; i++) dst[i] = dst[i] * (1 - sa) + bg[i] * sa;
+        else for (int i = 0; i < 4; i++) dst[i] = dst[i] * (1 - sa);
         return;
     }
-    float Cs[3], Cb[3], B[3];
+    float Cs[3], Cb[3], B[3], R[3];
     for (int i = 0; i < 3; i++) {
         Cs[i] = sa > 1e-6f ? src[i] / sa : 0;
         Cb[i] = da > 1e-6f ? dst[i] / da : 0;
     }
-    for (int i = 0; i < 3; i++) {
-        float s = Cs[i], b = Cb[i];
-        switch (mode) {
-        case 9:  B[i] = s * b; break;                                   /* Multiply */
-        case 10: B[i] = s + b - s * b; break;                           /* Screen */
-        case 7:  B[i] = s + b > 1 ? 1 : s + b; break;                   /* Add */
-        case 25: B[i] = s < b ? s : b; break;                           /* Darken */
-        case 26: B[i] = s > b ? s : b; break;                           /* Lighten */
-        case 15: B[i] = fabsf(s - b); break;                            /* Difference */
-        case 17: B[i] = b <= 0.5f ? 2 * s * b : 1 - 2 * (1 - s) * (1 - b); break;   /* Overlay */
-        default: for (int j = 0; j < 4; j++) dst[j] = src[j] + dst[j] * (1 - sa); return;
-        }
+    float a = sa / op;                                       /* alpha without the opacity */
+    if (mode == 11) {                                        /* Replace, opacity below 100 % */
+        float w = sa * a;
+        for (int i = 0; i < 3; i++) dst[i] = dst[i] * (1 - w) + Cs[i] * w;
+        dst[3] = da * (1 - w) + w;
+        return;
     }
-    float oa = sa + da * (1 - sa);
-    for (int i = 0; i < 3; i++) dst[i] = (1 - da) * src[i] + (1 - sa) * dst[i] + sa * da * B[i];
-    dst[3] = oa;
+    if (mode == 3 || mode == 4) {                            /* Shade, Light: colour ignored */
+        for (int i = 0; i < 3; i++) dst[i] = da * clamp01(mode == 3 ? Cb[i] - sa : Cb[i] + sa);
+        return;
+    }
+    int mixed = 1;                                           /* R = Cb mixed with B by sa */
+    switch (mode) {
+    case 7:  for (int i = 0; i < 3; i++) R[i] = clamp01(Cb[i] + src[i]); mixed = 0; break;             /* Add */
+    case 8:  for (int i = 0; i < 3; i++) R[i] = clamp01(Cb[i] - (sa - src[i])); mixed = 0; break;      /* Sub */
+    case 10: for (int i = 0; i < 3; i++) R[i] = 1 - (1 - Cb[i]) * (1 - Cs[i] * sa * sa); mixed = 0; break;   /* Screen */
+    case 9:  for (int i = 0; i < 3; i++) B[i] = Cs[i] * Cb[i]; break;                                  /* Multiply */
+    case 15: for (int i = 0; i < 3; i++) B[i] = fabsf(Cs[i] - Cb[i]); break;                           /* Difference */
+    case 16: for (int i = 0; i < 3; i++) B[i] = clamp01(Cb[i] * 256 / (Cs[i] * 255 + 1)); break;       /* Divide */
+    case 17: case 21:                                                                                  /* Overlay, SoftLight */
+        for (int i = 0; i < 3; i++) B[i] = Cb[i] * (Cb[i] + 2 * Cs[i] * (1 - Cb[i]));
+        break;
+    case 18: for (int i = 0; i < 3; i++) B[i] = clamp01(Cb[i] * 256 / (256 - Cs[i] * 255)); break;     /* Light2 (dodge) */
+    case 19: for (int i = 0; i < 3; i++) B[i] = clamp01(1 - (1 - Cb[i]) * 256 / (Cs[i] * 255 + 1)); break;   /* Shade2 (burn) */
+    case 20:                                                                                           /* HardLight */
+        for (int i = 0; i < 3; i++) B[i] = Cs[i] <= 0.5f ? 2 * Cs[i] * Cb[i] : 1 - 2 * (1 - Cs[i]) * (1 - Cb[i]);
+        break;
+    case 29:                                                                                           /* Overlay2 */
+        for (int i = 0; i < 3; i++) B[i] = Cb[i] <= 0.5f ? 2 * Cs[i] * Cb[i] : 1 - 2 * (1 - Cs[i]) * (1 - Cb[i]);
+        break;
+    case 22: for (int i = 0; i < 3; i++) B[i] = clamp01(Cb[i] - Cs[i] + 128 / 255.0f); break;          /* GrainExtract */
+    case 23: for (int i = 0; i < 3; i++) B[i] = clamp01(Cb[i] + Cs[i] - 128 / 255.0f); break;          /* GrainMerge */
+    case 24: for (int i = 0; i < 3; i++) B[i] = clamp01(Cb[i] - Cs[i] * a); break;                     /* Sub2 */
+    case 25: for (int i = 0; i < 3; i++) B[i] = Cs[i] < Cb[i] ? Cs[i] : Cb[i]; break;                  /* Darken */
+    case 26: for (int i = 0; i < 3; i++) B[i] = Cs[i] > Cb[i] ? Cs[i] : Cb[i]; break;                  /* Lighten */
+    case 5: {                                                /* Colorize: hue and saturation of the layer (HSL) */
+        float p[3]; pure_hue(Cs, p);
+        float mx = max3(Cs), mn = min3(Cs), l2 = mx + mn, lb = max3(Cb) + min3(Cb);
+        float den = 1 - fabsf(l2 - 1), S = mx > mn && den > 1e-6f ? (mx - mn) / den : 0;
+        for (int i = 0; i < 3; i++) B[i] = clamp01(lb * 0.5f + S * (p[i] - 0.5f) * (1 - fabsf(lb - 1)));
+        break;
+    }
+    case 6: {                                                /* Hue: hue of the layer (HSV) */
+        float p[3]; pure_hue(Cs, p);
+        float v = max3(Cb), d = v - min3(Cb);
+        for (int i = 0; i < 3; i++) B[i] = v - d * (1 - p[i]);
+        break;
+    }
+    case 28: {                                               /* Saturation (HSV); a grey below stays grey */
+        float ms = max3(Cs), S = ms > 0 ? (ms - min3(Cs)) / ms : 0, v = max3(Cb), d = v - min3(Cb);
+        for (int i = 0; i < 3; i++) B[i] = d > 0 ? v - v * S * ((v - Cb[i]) / d) : Cb[i];
+        break;
+    }
+    default: {                                               /* 27 Value (HSV) */
+        float ms = max3(Cs), v = max3(Cb);
+        for (int i = 0; i < 3; i++) B[i] = v > 0 ? Cb[i] * (ms / v) : ms;
+    }
+    }
+    for (int i = 0; i < 3; i++) {
+        if (mixed) R[i] = (1 - sa) * Cb[i] + sa * B[i];
+        dst[i] = (1 - da) * src[i] + da * R[i];
+    }
+    dst[3] = sa + da * (1 - sa);
 }
 
 typedef struct {
@@ -985,16 +1065,21 @@ static void render_rows(Job *J) {
                 double xo = x + 0.5, yo = y + 0.5;
                 double xin = A->a * xo + A->b * yo + A->c, yin = A->d * xo + A->e * yo + A->f;
                 /* share covered by the canvas (constant 255 mask, same filter) */
-                if (xin >= 0 && xin < pw && yin >= 0 && yin < ph) cov += 1.0f;
                 float out[4] = {0, 0, 0, 0};
+                if (xin >= 0 && xin < pw && yin >= 0 && yin < ph) {
+                    cov += 1.0f;
+                    if (R->has_bg) { out[0] = R->bg[0]; out[1] = R->bg[1]; out[2] = R->bg[2]; out[3] = 1; }
+                }
                 for (int l = 0; l < J->n; l++) {
                     float px[4];
-                    if (!bilinear(J->imgs[l], pw, ph, xin, yin, px)) continue;
-                    if (px[3] == 0 && px[0] == 0 && px[1] == 0 && px[2] == 0) continue;
                     double op = J->layers[l]->L->opacity;
+                    int mode = J->layers[l]->L->blend;
+                    if (op <= 0) continue;
+                    if (!bilinear(J->imgs[l], pw, ph, xin, yin, px)) continue;
+                    if (mode != 12 && px[3] == 0 && px[0] == 0 && px[1] == 0 && px[2] == 0) continue;
                     float src[4] = {(float)(px[2] / 255.0 * op), (float)(px[1] / 255.0 * op),
                                     (float)(px[0] / 255.0 * op), (float)(px[3] / 255.0 * op)};
-                    blend_px(out, src, J->layers[l]->L->blend);
+                    blend_px(out, src, mode, (float)op, R->has_bg ? R->bg : NULL);
                 }
                 for (int i = 0; i < 4; i++) acc[i] += out[i];
             }
@@ -1158,7 +1243,8 @@ static void compose_pixels(const float *acc, const float *cover, int w, int h, i
             px[i * 4 + 3] = (uint8_t)((al < 0 ? 0 : (al > 1 ? 1 : al)) * 255 + 0.5f);
         } else {
             for (int c = 0; c < 3; c++) {
-                float v = a[c] + bg[c] * cover[i] * (1 - a[3]);
+                /* the background is already under the layers; only the holes left by Copy get it here */
+                float hole = cover[i] - a[3], v = a[c] + bg[c] * (hole > 0 ? hole : 0);
                 v = v < 0 ? 0 : (v > 1 ? 1 : v);
                 px[i * 3 + c] = (uint8_t)(v * 255 + 0.5f);
             }
@@ -2149,7 +2235,7 @@ static Clip *renderer_setup(Renderer *R, Project *P, int clip, double scale, int
         layer_init(&R->ls[i], &C->layers[i], P->width, P->height);
         const Layer *L = &C->layers[i];
         int b = L->blend;
-        if (L->visible && !(b == 0 || b == 1 || b == 2 || b == 3 || b == 7 || b == 9 || b == 10 || b == 11 || b == 12 || b == 15 || b == 17 || b == 25 || b == 26))
+        if (L->visible && !blend_supported(b))
             fprintf(stderr, "  ⚠ layer \"%s\": unsupported mode %s, rendered as normal\n", L->name, blend_name(b));
     }
     return C;
@@ -2235,6 +2321,7 @@ static int cmd_render(int argc, char **argv) {
     render_range(C, &f0, &f1);
     float bg[3];
     int mode = render_background(C, bgmode, bg);
+    R.has_bg = mode == 0; memcpy(R.bg, bg, sizeof bg);
     MKDIR(outdir);
     char pre[512];
     snprintf(pre, sizeof pre, "%s", prefix ? prefix : C->name);

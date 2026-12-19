@@ -42,9 +42,7 @@ What the render does (TVPaint 11.7, established on the corpus):
   * CTG layers: fill stored by TVPaint;
   * camera: output size, position, zoom, rotation, speed profile,
     motion blur;
-  * blending modes: Color (normal) and Shade validated; Multiply, Screen, Add, Overlay,
-    Darken, Lighten, Difference, Behind, Erase implemented but not yet
-    validated against TVPaint; other modes are rendered as normal (warning).
+  * blending modes: all 29 of TVPaint 11, measured on its own renders.
 """
 import argparse
 import json
@@ -192,45 +190,114 @@ def default_camera(pw, ph):
 
 # ---------------------------------------------------------------- blending
 
-def blend(dst, src, mode):
-    """dst, src: premultiplied float32 (H, W, 4) RGBA. Returns the result."""
+def _max(c):
+    return c.max(axis=-1, keepdims=True)
+
+
+def _min(c):
+    return c.min(axis=-1, keepdims=True)
+
+
+def _pure_hue(c):
+    """Pure colour of c's hue (one channel at 0, one at 1); red when c is grey."""
+    r, g, b = c[..., 0:1], c[..., 1:2], c[..., 2:3]
+    mx = _max(c)
+    d = mx - _min(c)
+    dd = np.where(d > 0, d, 1)
+    hr = (g - b) / dd
+    h = np.where(mx == r, np.where(hr < 0, hr + 6, hr),
+                 np.where(mx == g, (b - r) / dd + 2, (r - g) / dd + 4))
+    h = np.where(d > 0, h, 0)
+    return np.concatenate([np.clip(np.abs(h - 3) - 1, 0, 1), np.clip(2 - np.abs(h - 2), 0, 1),
+                           np.clip(2 - np.abs(h - 4), 0, 1)], axis=-1)
+
+
+def _formula(mode, Cs, Cb, a):
+    """Result of the mode for opaque colours, then mixed by the layer's alpha."""
+    half = np.float32(128 / 255)
+    if mode == 'Multiply':
+        return Cs * Cb
+    if mode == 'Difference':
+        return np.abs(Cs - Cb)
+    if mode == 'Divide':
+        return np.clip(Cb * 256 / (Cs * 255 + 1), 0, 1)
+    if mode in ('Overlay', 'SoftLight'):
+        return Cb * (Cb + 2 * Cs * (1 - Cb))
+    if mode == 'Light2':      # dodge
+        return np.clip(Cb * 256 / (256 - Cs * 255), 0, 1)
+    if mode == 'Shade2':      # burn
+        return np.clip(1 - (1 - Cb) * 256 / (Cs * 255 + 1), 0, 1)
+    if mode in ('HardLight', 'Overlay2'):
+        return np.where((Cs if mode == 'HardLight' else Cb) <= 0.5, 2 * Cs * Cb, 1 - 2 * (1 - Cs) * (1 - Cb))
+    if mode == 'GrainExtract':
+        return np.clip(Cb - Cs + half, 0, 1)
+    if mode == 'GrainMerge':
+        return np.clip(Cb + Cs - half, 0, 1)
+    if mode == 'Sub2':
+        return np.clip(Cb - Cs * a, 0, 1)
+    if mode == 'Darken':
+        return np.minimum(Cs, Cb)
+    if mode == 'Lighten':
+        return np.maximum(Cs, Cb)
+    if mode == 'Colorize':    # hue and saturation of the layer (HSL)
+        mx, mn, lb = _max(Cs), _min(Cs), _max(Cb) + _min(Cb)
+        den = 1 - np.abs(mx + mn - 1)
+        ok = (mx > mn) & (den > np.float32(1e-6))
+        S = np.where(ok, (mx - mn) / np.where(ok, den, 1), 0)
+        return np.clip(lb * 0.5 + S * (_pure_hue(Cs) - 0.5) * (1 - np.abs(lb - 1)), 0, 1)
+    if mode == 'Hue':         # hue of the layer (HSV)
+        v = _max(Cb)
+        return v - (v - _min(Cb)) * (1 - _pure_hue(Cs))
+    ms, v = _max(Cs), _max(Cb)
+    if mode == 'Saturation':  # HSV; a grey below stays grey
+        S = np.where(ms > 0, (ms - _min(Cs)) / np.where(ms > 0, ms, 1), 0)
+        d = v - _min(Cb)
+        return np.where(d > 0, v - v * S * ((v - Cb) / np.where(d > 0, d, 1)), Cb)
+    assert mode == 'Value', mode
+    return np.where(v > 0, Cb * (ms / np.where(v > 0, v, 1)), ms)
+
+
+def blend(dst, src, mode, op=1.0, bg=None):
+    """dst, src: premultiplied float32 (H, W, 4) RGBA; op: the layer's opacity, already in src;
+    bg: project background (None: transparent). Returns the result.
+    Formulas measured on TVPaint's renders (docs/FORMAT.md section 6); same operations, in the
+    same order, as blend_px() in c/opentvp.c."""
+    op = np.float32(op)
     sa = src[..., 3:4]
     da = dst[..., 3:4]
-    if mode in ('Color', 'Normal', None):
+    if mode == 'Copy':        # alpha included
+        return dst * (1 - op) + src
+    if mode not in SUPPORTED or mode in ('Color', 'AlphaDiff') or (mode == 'Replace' and op >= 1):
         return src + dst * (1 - sa)
     if mode == 'Behind':
         return dst + src * (1 - da)
-    if mode == 'Erase':
-        return dst * (1 - sa)
-    if mode == 'Shade':   # subtracts the layer's alpha, colour ignored
-        return np.concatenate([np.maximum(dst[..., :3] - sa * da, 0), da], axis=-1)
-    # separable modes (W3C formulas), on non-premultiplied colours
-    eps = 1e-6
+    if mode == 'Erase':       # uncovers the background
+        if bg is None:
+            return dst * (1 - sa)
+        return np.concatenate([dst[..., :3] * (1 - sa) + np.array(bg, np.float32) * sa, da], axis=-1)
+    eps = np.float32(1e-6)
     Cs = np.where(sa > eps, src[..., :3] / np.maximum(sa, eps), 0)
     Cb = np.where(da > eps, dst[..., :3] / np.maximum(da, eps), 0)
-    if mode == 'Multiply':
-        B = Cs * Cb
-    elif mode == 'Screen':
-        B = Cs + Cb - Cs * Cb
-    elif mode == 'Add':
-        B = np.minimum(Cs + Cb, 1)
-    elif mode == 'Darken':
-        B = np.minimum(Cs, Cb)
-    elif mode == 'Lighten':
-        B = np.maximum(Cs, Cb)
-    elif mode == 'Difference':
-        B = np.abs(Cs - Cb)
-    elif mode == 'Overlay':
-        B = np.where(Cb <= 0.5, 2 * Cs * Cb, 1 - 2 * (1 - Cs) * (1 - Cb))
+    a = sa / op               # alpha without the opacity
+    if mode == 'Replace':     # opacity below 100 %
+        w = sa * a
+        out = np.concatenate([dst[..., :3] * (1 - w) + Cs * w, da * (1 - w) + w], axis=-1)
+    elif mode in ('Shade', 'Light'):   # colour ignored
+        out = np.concatenate([da * np.clip(Cb - sa if mode == 'Shade' else Cb + sa, 0, 1), da], axis=-1)
     else:
-        return src + dst * (1 - sa)
-    out_a = sa + da * (1 - sa)
-    out_c = (1 - da) * src[..., :3] + (1 - sa) * dst[..., :3] + sa * da * B
-    return np.concatenate([out_c, out_a], axis=-1)
+        if mode == 'Add':
+            R = np.clip(Cb + src[..., :3], 0, 1)
+        elif mode == 'Sub':
+            R = np.clip(Cb - (sa - src[..., :3]), 0, 1)
+        elif mode == 'Screen':
+            R = 1 - (1 - Cb) * (1 - Cs * sa * sa)
+        else:
+            R = (1 - sa) * Cb + sa * _formula(mode, Cs, Cb, a)
+        out = np.concatenate([(1 - da) * src[..., :3] + da * R, sa + da * (1 - sa)], axis=-1)
+    return np.where(sa > 0, out, dst)
 
 
-SUPPORTED = {'Color', 'Behind', 'Erase', 'Shade', 'Multiply', 'Screen', 'Add',
-             'Darken', 'Lighten', 'Difference', 'Overlay'}
+SUPPORTED = set(ti.BLEND_MODES.values())
 
 
 # ---------------------------------------------------------------- rendering
@@ -248,6 +315,7 @@ class ClipRenderer:
         self.scale = scale
         self.ow, self.oh = max(1, round(ow * scale)), max(1, round(oh * scale))
         self.blur_samples = blur_samples
+        self.bg = None       # project background the layers blend into (None: transparent)
         self.N = self.clip['visible_frames']
         raws = raw_layers(self.d, a, b)
         if pixel_order(self.d, a, b) is None:
@@ -311,14 +379,21 @@ class ClipRenderer:
         for cam in cams:
             coeffs = camera_affine(cam, self.pw, self.ph, self.ow, self.oh, self.scale)
             # share of the output covered by the project canvas (outside the canvas: black)
-            cover += np.asarray(self._canvas.transform((self.ow, self.oh), Image.AFFINE, coeffs,
-                                                       resample=Image.BILINEAR), np.float32)[..., None] / 255.0
+            on_canvas = np.asarray(self._canvas.transform((self.ow, self.oh), Image.AFFINE, coeffs,
+                                                          resample=Image.BILINEAR), np.float32)[..., None] / 255.0
+            cover += on_canvas
             out = np.zeros((self.oh, self.ow, 4), np.float32)
+            if self.bg is not None:
+                out[..., :3] = np.array(self.bg, np.float32) * on_canvas
+                out[..., 3:4] = on_canvas
             for layer, im in stack:
+                op = layer['opacity']
+                if op <= 0:
+                    continue
                 t = im.transform((self.ow, self.oh), Image.AFFINE, coeffs, resample=Image.BILINEAR)
-                src = np.asarray(t, np.float32)[..., [2, 1, 0, 3]] / 255.0   # BGRA -> RGBA
-                src *= layer['opacity']
-                out = blend(out, src, layer['meta']['blending'])
+                src = (np.asarray(t, np.float64)[..., [2, 1, 0, 3]] / 255.0 * op).astype(np.float32)   # BGRA -> RGBA
+                new = blend(out, src, layer['meta']['blending'], op, self.bg)
+                out = np.where(on_canvas > 0, new, out)
             acc += out
         self.last_cover = cover / len(cams)
         return acc / len(cams)
@@ -341,14 +416,15 @@ class ClipRenderer:
 
 def to_image(img, bg, cover=None):
     """cover: share of each output pixel covered by the project canvas;
-    the project background is only laid on the canvas, the rest is black (like TVPaint)."""
+    black outside the canvas (like TVPaint). The background is already under the layers
+    (ClipRenderer.bg); only the holes left by Copy get it here."""
     if bg is None:
         a = img[..., 3:4]
         rgb = np.where(a > 1e-6, img[..., :3] / np.maximum(a, 1e-6), 0)
         out = np.concatenate([rgb, a], axis=-1)
         return Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')
-    under = np.array(bg, np.float32) * (cover if cover is not None else 1.0)
-    rgb = img[..., :3] + under * (1 - img[..., 3:4])
+    hole = np.maximum((cover if cover is not None else np.float32(1)) - img[..., 3:4], 0)
+    rgb = img[..., :3] + np.array(bg, np.float32) * hole
     return Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8), 'RGB')
 
 
@@ -741,7 +817,7 @@ def main(argv):
     else:
         f0, f1 = 0, r.N - 1
     f1 = min(f1, r.N - 1)
-    bg = r.background(a.bg)
+    bg = r.bg = r.background(a.bg)
     os.makedirs(a.out, exist_ok=True)
     prefix = a.prefix or re.sub(r'[^\w.-]+', '_', c['name'])
     print(f"{a.tvpp} — clip \"{c['name']}\" — frames {f0} to {f1} — output {r.ow}×{r.oh}"

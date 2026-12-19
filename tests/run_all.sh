@@ -9,3 +9,4 @@ $PY tests/check_layers.py --impl c
 $PY tests/check_layers.py --impl python
 $PY tests/check_camera.py --impl c
 $PY tests/check_sound.py
+$PY tests/check_blend.py

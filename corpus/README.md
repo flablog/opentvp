@@ -21,6 +21,7 @@ Folder names are in French, as generated; the table gives their content.
 | `10_camera_duree_visible` | duration = visible layers (hidden layers and marks ignored) | `make_tvpp_cam5.grg` |
 | `11_camera_cadence` | durations from 10 to 120 frames, project at 24 or 25 fps | `make_tvpp_cam6.grg` |
 | `12_camera_profils_flou` | speed profiles (linear, curve, polynomial) and motion blur | `make_tvpp_cam7_base.grg` + manual settings + `make_tvpp_cam7_render.grg` |
+| `14_modes_fusion` | every blending mode at 100 and 50 %: one file (the test patches mode and opacity) and TVPaint's renders | `make_tvpp_corpus6_modes.grg` |
 
 Other scripts:
 

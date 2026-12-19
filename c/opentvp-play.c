@@ -1450,6 +1450,7 @@ static File *load_file(const char *path, int clip, int f0, int f1, Section ***ou
         render_range(s->C, &s->f0, &s->f1);
         if (s->f1 < s->f0) { free(s->R.ls); free(s); continue; }
         render_background(s->C, "project", s->bg);
+        s->R.has_bg = 1; memcpy(s->R.bg, s->bg, sizeof s->bg);
         s->n = s->f1 - s->f0 + 1;
         s->R.canvas = g_canvas_all;
         section_size(s);
@@ -1857,7 +1858,7 @@ static void draw_info(void) {
     int unsup = 0;
     for (int l = 0; l < C->nlayers; l++) {
         int b = C->layers[l].blend;
-        if (C->layers[l].visible && !(b == 0 || b == 1 || b == 2 || b == 3 || b == 7 || b == 9 || b == 10 || b == 11 || b == 12 || b == 15 || b == 17 || b == 25 || b == 26)) unsup++;
+        if (C->layers[l].visible && !blend_supported(b)) unsup++;
     }
     if (unsup) { L[n].colour = COL_WAIT; ROW("Warning", fmt("%d layer(s) with a blending mode played as Color", unsup)); }
     {

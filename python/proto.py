@@ -293,7 +293,7 @@ BLEND_MODES = {
     12: 'Copy', 15: 'Difference', 16: 'Divide', 17: 'Overlay', 18: 'Light2',
     19: 'Shade2', 20: 'HardLight', 21: 'SoftLight', 22: 'GrainExtract',
     23: 'GrainMerge', 24: 'Sub2', 25: 'Darken', 26: 'Lighten', 27: 'Value',
-    28: 'Saturation',
+    28: 'Saturation', 29: 'Overlay2', 30: 'AlphaDiff',
 }
 
 def project_info(d):
